@@ -570,6 +570,18 @@ async function fileExists(p) {
   }
 }
 
+async function checkThumbFile(root, value) {
+  if (typeof value !== 'string' || !value) return null;
+  const rel = normalizeRel(value);
+  const abs = path.resolve(root, rel);
+  if (path.isAbsolute(rel) || !isInside(root, abs)) return null;
+  const realRoot = await realpathOrNull(root);
+  const realAbs = await realpathOrNull(abs);
+  if (!realRoot || !realAbs || !isInside(realRoot, realAbs)) return null;
+  const st = await fsp.stat(realAbs).catch(() => null);
+  return st?.isFile() ? { rel, abs, size: st.size } : null;
+}
+
 /**
  * 分配条目 id：目录里已有、本批已占用、或目标发布文件已存在时换下一个序号，
  * 绝不覆盖已有发布文件。
@@ -587,7 +599,8 @@ async function allocateId(root, title) {
         cat.items.some((it) => it && it.id === id) ||
         reservedIds.has(id) ||
         (await fileExists(path.join(root, 'pages', `${id}.html`))) ||
-        (await fileExists(path.join(root, 'thumbs', `${id}.jpg`)));
+        (await fileExists(path.join(root, 'thumbs', `${id}.jpg`))) ||
+        (await fileExists(path.join(root, 'thumbs', `${id}.dark.jpg`)));
       if (!taken) {
         reservedSeqs.add(seq);
         reservedIds.add(id);
@@ -685,9 +698,13 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
       const wantThumb = `thumbs/${id}.jpg`;
       // 只有缩略图真的生成成功（文件存在且大小 > 0）才写进 catalog，失败一律留空串，避免入口页裂图
       let thumbRel = '';
+      let thumbDark;
+      let thumbTone;
       if (typeof d.makeThumb === 'function') {
         const thumbAbs = path.resolve(root, wantThumb);
         const thumbExisted = await fileExists(thumbAbs);
+        const wantDark = `thumbs/${id}.dark.jpg`;
+        const darkExisted = await fileExists(path.resolve(root, wantDark));
         try {
           const r = await d.makeThumb({ rootDir: root, pageRel, outRel: wantThumb });
           if (r && (r.cleanupFailed || r.cleanupError)) {
@@ -695,26 +712,24 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
               `[ingest] 缩略图会话清理有问题（${id}）：cleanupFailed=${!!r.cleanupFailed} ${r.cleanupError || ''}`,
             );
           }
-          const got = r && typeof r.outRel === 'string' && r.outRel ? normalizeRel(r.outRel) : '';
-          if (!got) {
-            console.warn(`[ingest] 缩略图模块没有返回有效路径（${id}），catalog 中 thumb 留空`);
+          const light = await checkThumbFile(root, r?.outRel);
+          if (light?.size > 0) {
+            thumbRel = light.rel;
+            if (!thumbExisted) written.push(light.abs);
           } else {
-            const absThumb = path.resolve(root, got);
-            const inRoot = absThumb === root || absThumb.startsWith(root + path.sep);
-            let st = null;
-            if (inRoot) {
-              try {
-                st = await fsp.stat(absThumb);
-              } catch {
-                st = null;
-              }
-            }
-            if (st && st.isFile() && st.size > 0) {
-              thumbRel = got;
-              if (!thumbExisted && inRoot) written.push(absThumb); // 本批新建的缩略图，失败时要一起回滚
+            console.warn(`[ingest] 缩略图路径无效或文件缺失、为空（${id}），catalog中thumb留空`);
+          }
+          if (r?.darkOutRel != null) {
+            const dark = await checkThumbFile(root, r.darkOutRel);
+            if (dark?.rel === wantDark && dark.size > 0) {
+              thumbDark = dark.rel;
             } else {
-              console.warn(`[ingest] 缩略图产物不存在或为空（${id}），catalog 中 thumb 留空`);
+              console.warn(`[ingest] 深色缩略图路径无效或文件缺失、为空（${id}），跳过thumbDark`);
             }
+          }
+          if (thumbRel && !thumbDark) {
+            if (r.tone === 'dark' || r.tone === 'light') thumbTone = r.tone;
+            else console.warn(`[ingest] 缩略图明暗值无效（${id}），跳过thumbTone`);
           }
         } catch (e) {
           console.warn(`[ingest] 缩略图生成失败（${id}）：${e.message}`);
@@ -722,6 +737,11 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
             console.warn(
               `[ingest] 该次截图清理异常（${id}）：cleanupFailed=${!!e.cleanupFailed} ${e.cleanupError || ''}`,
             );
+          }
+        } finally {
+          if (!darkExisted) {
+            const created = await checkThumbFile(root, wantDark);
+            if (created) written.push(created.abs);
           }
         }
       } else {
@@ -733,11 +753,14 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
         title,
         desc,
         date: today(),
+        addedAt: new Date().toISOString(),
         group: 'web',
         tags: ['新调研'],
         keywords,
         page: pageRel,
         thumb: thumbRel,
+        ...(thumbDark ? { thumbDark } : {}),
+        ...(thumbTone ? { thumbTone } : {}),
         source: abs,
         extras: [],
         needsJs,

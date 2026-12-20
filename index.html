@@ -7,12 +7,24 @@
 <link rel="icon" href="assets/favicon.svg?v=2" type="image/svg+xml">
 <link rel="alternate icon" href="assets/favicon-32.png?v=2" type="image/png">
 <script>
+// 主题：先读用户上次的选择，没有就跟随系统；必须排在样式表之前，避免首屏先亮后暗闪一下
+(function(){try{
+  var d=document.documentElement,m=null;
+  try{m=window.matchMedia('(prefers-color-scheme: dark)')}catch(e){}
+  function pick(){var v='';try{v=localStorage.getItem('viz-theme')||''}catch(e){}
+    return v==='dark'||v==='light'?v:(m&&m.matches?'dark':'light')}
+  function apply(){d.setAttribute('data-theme',pick())}
+  apply();
+  if(m&&m.addEventListener)m.addEventListener('change',function(){if(d.dataset.themeManual==='1')return;apply()});
+}catch(e){}})();
+</script>
+<script>
 // 双击打开（file://）时先用 <script> 探测本机服务：只有对方原样回显我们发的 token 才跳转，
 // 端口上别的 200 脚本骗不了它；不在跑就留在本页看提示条
 (function(){try{
   if(location.protocol!=='file:')return;
   var base='http://127.0.0.1:4320';
-  var token='azs04xi2slothml3';
+  var token='454uuh3l5zvlb5lh';
   var done=false;
   function go(){if(done)return;done=true;location.replace(base+'/');}
   window.__vizPing=function(t){if(t===token)go();};
@@ -25,13 +37,21 @@
 </script>
 <style>
 :root{
-  color-scheme:light dark;
+  color-scheme:light;
   --bg:#f4f6f9; --panel:#ffffff; --line:#e1e5ec; --text:#15181e; --muted:#5a6472; --faint:#8791a0;
   --accent:#2f6feb; --chip:#eef1f6; --warn:#b06a00; --warnbg:#fdf1dc; --ok:#1a7f37; --bad:#c0392b;
   --shadow:0 1px 2px rgba(16,24,40,.05),0 10px 26px rgba(16,24,40,.06);
 }
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0c0e12; --panel:#14181f; --line:#242a35; --text:#e9ecf2; --muted:#98a2b3; --faint:#6c7686;
+  --accent:#6c9bff; --chip:#1b2029; --warn:#e6b25c; --warnbg:#2a2214; --ok:#4cc38a; --bad:#ff8a7a;
+  --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 32px rgba(0,0,0,.35);
+}
+/* 脚本被禁用时没有 data-theme，退回跟随系统深浅色 */
 @media (prefers-color-scheme:dark){
-  :root{
+  :root:not([data-theme]){
+    color-scheme:dark;
     --bg:#0c0e12; --panel:#14181f; --line:#242a35; --text:#e9ecf2; --muted:#98a2b3; --faint:#6c7686;
     --accent:#6c9bff; --chip:#1b2029; --warn:#e6b25c; --warnbg:#2a2214; --ok:#4cc38a; --bad:#ff8a7a;
     --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 32px rgba(0,0,0,.35);
@@ -47,6 +67,8 @@ body{
 }
 .wrap{max-width:1200px;margin:0 auto;padding:40px 24px 56px}
 header.top{padding-bottom:22px;border-bottom:1px solid var(--line)}
+.hrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
+.theme{display:flex;gap:6px}
 h1{margin:0 0 8px;font-size:28px;line-height:1.25;letter-spacing:.3px}
 .sub{margin:0;color:var(--muted);font-size:14px}
 .ns{margin:18px 0 0;font-size:13px;color:var(--warn);background:var(--warnbg);border-radius:10px;padding:8px 12px}
@@ -89,12 +111,26 @@ code{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12.5px}
 .jlog{margin-top:6px;font-size:12.5px;color:var(--muted)}
 .jlog pre{margin:6px 0 0;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all;background:var(--chip);border-radius:8px;padding:8px 10px;font-size:12px}
 .jempty{margin:12px 2px 0;font-size:13px;color:var(--faint)}
+.jdone{margin-top:12px}
+.jdone > summary{
+  display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;padding:4px 2px;border-radius:8px;
+  font-size:13.5px;font-weight:600;color:var(--muted);
+}
+.jdone > summary::-webkit-details-marker{display:none}
+.jdone > summary:hover{color:var(--accent)}
+.jdone > summary::before{
+  content:"";width:0;height:0;border-left:5px solid currentColor;
+  border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .16s ease;
+}
+.jdone[open] > summary::before{transform:rotate(90deg)}
+.jdone .jlist{margin-top:10px}
 .filters{margin-top:20px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .chip{
   font:inherit;font-size:12.5px;color:var(--muted);background:var(--chip);border:1px solid var(--line);
   border-radius:999px;padding:4px 12px;cursor:pointer;
 }
-.chip:hover{border-color:var(--accent)}
+.chip:hover:not(:disabled){border-color:var(--accent)}
+.chip:disabled{cursor:default;opacity:.6}
 .chip.on{color:#fff;background:var(--accent);border-color:var(--accent)}
 .sortbtn{margin-left:auto}
 .empty{margin:26px 0 0;padding:20px;text-align:center;color:var(--muted);font-size:14px;border:1px dashed var(--line);border-radius:14px}
@@ -114,7 +150,16 @@ code{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12.5px}
 .card:focus-within{border-color:var(--accent)}
 .thumb{
   display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top center;
-  background:#0c0e12;border-bottom:1px solid var(--line);
+  background:var(--chip);border-bottom:1px solid var(--line);
+}
+/* 单套配色的封面在相反主题下反色，整页封面明暗一致 */
+.thumb.inv{filter:invert(1) hue-rotate(180deg)}
+.thumb.t-dark{display:none}
+:root[data-theme="dark"] .thumb.t-light{display:none}
+:root[data-theme="dark"] .thumb.t-dark{display:block}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme]) .thumb.t-light{display:none}
+  :root:not([data-theme]) .thumb.t-dark{display:block}
 }
 .thumb.thumb-ph{
   display:flex;align-items:center;justify-content:center;
@@ -153,7 +198,13 @@ footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:v
 <div class="wrap">
 
 <header class="top">
-  <h1>调研可视化总入口</h1>
+  <div class="hrow">
+    <h1>调研可视化总入口</h1>
+    <div class="theme" role="group" aria-label="配色">
+      <button type="button" class="chip" data-set-theme="light" aria-pressed="false" disabled>明亮</button>
+      <button type="button" class="chip" data-set-theme="dark" aria-pressed="false" disabled>暗夜</button>
+    </div>
+  </div>
   <p class="sub">共11页，全网调研10页，本机扫描1页。点卡片直接看图。</p>
   <noscript><p class="ns">当前未启用JavaScript：全部卡片、标签与任务快照均为静态内容，可完整阅读；搜索、筛选与下单功能不可用。</p></noscript>
 </header>
@@ -176,7 +227,11 @@ footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:v
     <button type="submit" class="btn primary" id="go" disabled>开始调研</button>
   </form>
   <p class="note" id="jobmsg" hidden></p>
-  <ul class="jlist" id="jlist"><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">中国与世界的能源发展，发电？核能？风光电等等一系列。什么分布，什么来源、什么去向，消耗大头？风向与未来方向？我要看地图</span><span class="jd">2026-12-20 06:04</span></div><p class="jx">12路调研、250条记录</p><p class="jl">新增页面：<a class="sec" href="pages/11-topic-11.html">中国与世界的能源发展：发电、核能、风光与去向</a></p></li><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">各家AI都被人们拿来做啥任务，优势？各家的订阅情况，不同套餐用户的吐槽点？不同模型不同套餐的用户的身份工作处理的任务？</span><span class="jd">2026-12-20 05:59</span></div><p class="jx">11路调研、224条记录</p><p class="jl">新增页面：<a class="sec" href="pages/10-ai.html">各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图</a></p></li><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">人与AI的合作协同</span><span class="jd">2026-12-20 05:21</span></div><p class="jx">10路调研、148条记录</p><p class="jl">新增页面：<a class="sec" href="pages/09-ai.html">人与AI的合作协同：效率、信任与分工图谱</a></p></li><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">自旋电子学近三年的关键突破、量产进展与争议</span><span class="jd">2026-12-19 19:13</span></div><p class="jx">10路调研、188条记录</p><p class="jl">新增页面：<a class="sec" href="pages/08-topic-8.html">自旋电子学近三年：突破、量产与争议</a></p></li></ul>
+  <ul class="jlist" id="jlist"></ul>
+  <details class="jdone" id="jdone">
+    <summary>已完成的任务<span class="count" id="jdone-n">4</span></summary>
+    <ul class="jlist" id="jdlist"><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">中国与世界的能源发展，发电？核能？风光电等等一系列。什么分布，什么来源、什么去向，消耗大头？风向与未来方向？我要看地图</span><span class="jd">2026-12-20 06:04</span></div><p class="jx">12路调研、250条记录</p><p class="jl">新增页面：<a class="sec" href="pages/11-topic-11.html">中国与世界的能源发展：发电、核能、风光与去向</a></p></li><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">各家AI都被人们拿来做啥任务，优势？各家的订阅情况，不同套餐用户的吐槽点？不同模型不同套餐的用户的身份工作处理的任务？</span><span class="jd">2026-12-20 05:59</span></div><p class="jx">11路调研、224条记录</p><p class="jl">新增页面：<a class="sec" href="pages/10-ai.html">各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图</a></p></li><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">人与AI的合作协同</span><span class="jd">2026-12-20 05:21</span></div><p class="jx">10路调研、148条记录</p><p class="jl">新增页面：<a class="sec" href="pages/09-ai.html">人与AI的合作协同：效率、信任与分工图谱</a></p></li><li class="job" data-status="done"><div class="jh"><span class="badge done">已完成</span><span class="jt">自旋电子学近三年的关键突破、量产进展与争议</span><span class="jd">2026-12-19 19:13</span></div><p class="jx">10路调研、188条记录</p><p class="jl">新增页面：<a class="sec" href="pages/08-topic-8.html">自旋电子学近三年：突破、量产与争议</a></p></li></ul>
+  </details>
   <p class="jempty" id="jempty" hidden>暂无调研任务</p>
 </section>
 
@@ -187,7 +242,7 @@ footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);color:v
 
 <p class="empty" id="empty" hidden>没有相关调研，可以在上方直接发起新主题调研</p>
 
-<section class="group"><h2>全网调研可视化<span class="count">10条</span></h2><div class="grid"><article class="card" data-id="03-agent-usage" data-search="把Agent用到最强：改哪些习惯 8路并行调研、60条一手来源，讲清任务说法、上下文与边界怎么管。 Agent 使用习惯 工程实践 Agent 使用习惯 工程实践 anthropic 官方 任务 claude 上下文 agent 文件 规则 工具 code 验证 token agents 描述 社区 上限 模型 规则文件 bar 成本 文档 配置 工程博客 多代理 engineering 提示词 nolima 子代理 完成 mcp 压缩 学术 adobe mast lmu context google 失败 测试 要求" data-title="把Agent用到最强：改哪些习惯" data-desc="8路并行调研、60条一手来源，讲清任务说法、上下文与边界怎么管。" data-tags="[&quot;Agent&quot;,&quot;使用习惯&quot;,&quot;工程实践&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/03-agent-usage.jpg" alt="把Agent用到最强：改哪些习惯首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/03-agent-usage.html">把Agent用到最强：改哪些习惯</a></h3><p class="desc">8路并行调研、60条一手来源，讲清任务说法、上下文与边界怎么管。</p><div class="meta"><span>2026-12-19</span><span class="tags">Agent · 使用习惯 · 工程实践</span></div></div></article><article class="card" data-id="04-ai-industry-fusion" data-search="AI与各行业融合度全景 12份调研笔记，行业采用率、投入规模与三种统计口径的差别。 AI融合 行业 预测 AI融合 行业 预测 中国 全球 美国 企业 生成 机器人 算力 亿美元 制造 使用率 生成式 医疗 国家 工业 能源 信息 岗位 hai 渗透率 模型 stanford 人工智能 金融 science 亿元 万亿 市场 应用 科学 投资 欧盟 软件 客服 智能体 工厂 未来 物流 科研" data-title="AI与各行业融合度全景" data-desc="12份调研笔记，行业采用率、投入规模与三种统计口径的差别。" data-tags="[&quot;AI融合&quot;,&quot;行业&quot;,&quot;预测&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/04-ai-industry-fusion.jpg" alt="AI与各行业融合度全景首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/04-ai-industry-fusion.html">AI与各行业融合度全景</a></h3><p class="desc">12份调研笔记，行业采用率、投入规模与三种统计口径的差别。</p><div class="meta"><span>2026-12-19</span><span class="tags">AI融合 · 行业 · 预测</span><a class="sec" href="pages/05-ai-division-of-labor.html">姊妹页：分工与优势</a></div></div></article><article class="card" data-id="05-ai-division-of-labor" data-search="AI时代的分工与优势 6份调研笔记，工作模式、能力涨跌、学习方式与反向证据。 AI融合 就业 分工 AI融合 就业 分工 中国 岗位 anthropic 技能 工作 招聘 升值 职业 全球 开发者 能力 管理 企业 行业 机器人 智能体 生成 美国 贬值 员工 pwc 学习 调查 判断 同比 技术 工具 教师 认为 增长 暴露 占比 小时 任务 客服 下降 医生 人员 要求 业晴雨表" data-title="AI时代的分工与优势" data-desc="6份调研笔记，工作模式、能力涨跌、学习方式与反向证据。" data-tags="[&quot;AI融合&quot;,&quot;就业&quot;,&quot;分工&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/05-ai-division-of-labor.jpg" alt="AI时代的分工与优势首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/05-ai-division-of-labor.html">AI时代的分工与优势</a></h3><p class="desc">6份调研笔记，工作模式、能力涨跌、学习方式与反向证据。</p><div class="meta"><span>2026-12-19</span><span class="tags">AI融合 · 就业 · 分工</span><a class="sec" href="pages/04-ai-industry-fusion.html">姊妹页：融合度全景</a></div></div></article><article class="card" data-id="06-ai-public-opinion" data-search="AI这么强，网上的人怎么看 14路并行调研、613条带出处的记录，简中与全球、官方与社区对照。 公众舆论 AI争议 社媒 公众舆论 AI争议 社媒 数学 科学 模型 抵制 美国 openai 中国 中立 证明 发布 论文 怀疑 anthropic 人类 生成 公开 数据中心 数学家 欢迎 调查 解决 作者 发现 美元 实验 公司 用户 认为 矛盾 科研 工作 工具 训练 技术 头条 全球 nature 预测 验证 能力" data-title="AI这么强，网上的人怎么看" data-desc="14路并行调研、613条带出处的记录，简中与全球、官方与社区对照。" data-tags="[&quot;公众舆论&quot;,&quot;AI争议&quot;,&quot;社媒&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/06-ai-public-opinion.jpg" alt="AI这么强，网上的人怎么看首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/06-ai-public-opinion.html">AI这么强，网上的人怎么看</a></h3><p class="desc">14路并行调研、613条带出处的记录，简中与全球、官方与社区对照。</p><div class="meta"><span>2026-12-19</span><span class="tags">公众舆论 · AI争议 · 社媒</span></div></div></article><article class="card" data-id="08-topic-8" data-search="自旋电子学近三年：突破、量产与争议 2023-12至2026-12 · 10路并行调研 · 188条带出处记录 · 截至2026-12-19 自旋电子学 凝聚态物理 量产进展 学术争议 mram 量产 芯片 sot 亿美元 技术 emram 写入 everspin 市场 中立 团队 万美元 实验 英寸 产线 器件 欢迎 产品 实现 台积电 三星 中国 怀疑 工艺 研发 亿元 容量 完成 预计 反铁磁 功耗 核查 nature 产业 科学 tmr 成果 stt 新闻" data-title="自旋电子学近三年：突破、量产与争议" data-desc="2023-12至2026-12 · 10路并行调研 · 188条带出处记录 · 截至2026-12-19" data-tags="[&quot;自旋电子学&quot;,&quot;凝聚态物理&quot;,&quot;量产进展&quot;,&quot;学术争议&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/08-topic-8.jpg" alt="自旋电子学近三年：突破、量产与争议首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/08-topic-8.html">自旋电子学近三年：突破、量产与争议</a></h3><p class="desc">2023-12至2026-12 · 10路并行调研 · 188条带出处记录 · 截至2026-12-19</p><div class="meta"><span>2026-12-19</span><span class="tags">自旋电子学 · 凝聚态物理 · 量产进展 · 学术争议</span></div></div></article><article class="card" data-id="09-ai" data-search="人与AI的合作协同：效率、信任与分工图谱 2026-12-19 · 十路并行调研 · 148条带出处的记录 新调研 工作 任务 二手 人工智能 信任 开发者 企业 中立 岗位 生成 欢迎 矛盾 怀疑 gpt 中国 技能 每天 实验 样本 影响 算法 员工 暴露 替代 组织 chatgpt 决策 调查 代理 冲击 医生 完成 收入 机器 生成式 管理 美国 个百分点 人类 对照" data-title="人与AI的合作协同：效率、信任与分工图谱" data-desc="2026-12-19 · 十路并行调研 · 148条带出处的记录" data-tags="[&quot;新调研&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/09-ai.jpg" alt="人与AI的合作协同：效率、信任与分工图谱首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/09-ai.html">人与AI的合作协同：效率、信任与分工图谱</a></h3><p class="desc">2026-12-19 · 十路并行调研 · 148条带出处的记录</p><div class="meta"><span>2026-12-19</span><span class="tags">新调研</span></div></div></article><article class="card" data-id="10-ai" data-search="各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图 2026-12-19 · 11路并行调研 · 224条带出处的记录 · 国内与海外 新调研 用户 pro claude 额度 中立 chatgpt 美元 免费 转述 会员 抵制 小时 deepseek 付费 豆包 模型 gemini 工作 生成 anthropic google plus 任务 限额 企业 怀疑 订阅 code openai max copilot ultra 美国 api 认为 gpt 开发者 官方 月活 腾讯" data-title="各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图" data-desc="2026-12-19 · 11路并行调研 · 224条带出处的记录 · 国内与海外" data-tags="[&quot;新调研&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/10-ai.jpg" alt="各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/10-ai.html">各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图</a></h3><p class="desc">2026-12-19 · 11路并行调研 · 224条带出处的记录 · 国内与海外</p><div class="meta"><span>2026-12-19</span><span class="tags">新调研</span></div></div></article><article class="card" data-id="11-topic-11" data-search="中国与世界的能源发展：发电、核能、风光与去向 2026-12-19 · 12路并行调研 · 以2025年全年数据为主（含2026年最新统计与预测） 新调研 亿千瓦 中国 光伏 中立 增长 亿千瓦时 twh 发电量 风电 核电 同比增长 万千瓦 全国 ember 累计 煤电 电力 二手 下降 年底 占比 截至 electricity iea 超过 万亿 global 装机容量 中电联 转述 风光 预计 转载 美国 达到 新疆 一手 energy 累计装机 solar" data-title="中国与世界的能源发展：发电、核能、风光与去向" data-desc="2026-12-19 · 12路并行调研 · 以2025年全年数据为主（含2026年最新统计与预测）" data-tags="[&quot;新调研&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/11-topic-11.jpg" alt="中国与世界的能源发展：发电、核能、风光与去向首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/11-topic-11.html">中国与世界的能源发展：发电、核能、风光与去向</a></h3><p class="desc">2026-12-19 · 12路并行调研 · 以2025年全年数据为主（含2026年最新统计与预测）</p><div class="meta"><span>2026-12-19</span><span class="tags">新调研</span></div></div></article><article class="card" data-id="01-ai-reputation" data-search="四大AI口碑图版 ChatGPT、Gemini、Claude、Grok的简中口碑，含昵称黑话与国产模型对照。 AI口碑 模型对比 简中社区 AI口碑 模型对比 简中社区 国产 美元 口碑 claude token 模型 国外 deepseek 会话 国际 支出 词云 账单 openrouter 定性编码 越高越 两边 分数 占比 大小 开源 指数 文圈 真实 科研 简中 被骂 视频 订阅 artificial analysis ventures chatgpt deepswe flash menlo grok opus 国产四强 国产最高" data-title="四大AI口碑图版" data-desc="ChatGPT、Gemini、Claude、Grok的简中口碑，含昵称黑话与国产模型对照。" data-tags="[&quot;AI口碑&quot;,&quot;模型对比&quot;,&quot;简中社区&quot;]" data-date="2026-12-18"><img class="thumb" src="thumbs/01-ai-reputation.jpg" alt="四大AI口碑图版首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/01-ai-reputation.html">四大AI口碑图版</a></h3><p class="desc">ChatGPT、Gemini、Claude、Grok的简中口碑，含昵称黑话与国产模型对照。</p><div class="meta"><span>2026-12-18</span><span class="tags">AI口碑 · 模型对比 · 简中社区</span></div></div></article><article class="card" data-id="02-ev-brand-reputation" data-search="新能源汽车品牌口碑 34个品牌与系别，简中与海外口碑对照，覆盖大陆、欧洲、北美、日本。 汽车 新能源 品牌口碑 汽车 新能源 品牌口碑 中国 口碑 海外 简中 品牌 销量 认可 ncap 口碑分 万辆 可靠 智驾 电动 美国 互联网 可靠性 区域 投诉 零售 海外口碑 简中口碑 品牌口 懂车帝 比亚迪 电动车 公开 召回 满分 续航 rivian 满意度 特斯拉 车质网 垫底 媒体 安全 欧洲" data-title="新能源汽车品牌口碑" data-desc="34个品牌与系别，简中与海外口碑对照，覆盖大陆、欧洲、北美、日本。" data-tags="[&quot;汽车&quot;,&quot;新能源&quot;,&quot;品牌口碑&quot;]" data-date="2026-12-18"><img class="thumb" src="thumbs/02-ev-brand-reputation.jpg" alt="新能源汽车品牌口碑首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/02-ev-brand-reputation.html">新能源汽车品牌口碑</a></h3><p class="desc">34个品牌与系别，简中与海外口碑对照，覆盖大陆、欧洲、北美、日本。</p><div class="meta"><span>2026-12-18</span><span class="tags">汽车 · 新能源 · 品牌口碑</span><a class="sec" href="pages/02-ev-brand-reputation-data.md">数据底稿</a></div></div></article></div></section><section class="group"><h2>本机扫描<span class="count">1条</span></h2><div class="grid"><article class="card" data-id="07-file-mess-map" data-search="文件分布混乱度体检 本机各区域体量、混乱度评分与已回收清单，扫描本机得出，非全网调研。 本机扫描 文件管理 本机扫描 文件管理 目录 codex qoder 会话 缓存 自动生成 已清 副本 工具 版本 documents seadrive 同步 agents mumax3 命名 复核 环境 科研 antigravity chatgpt project comsol graph work 手动纪律 论文研读 同步盘 混乱度 保留 全部 区域 安装 提交 文件 重复 scratch zotero build 会话目录" data-title="文件分布混乱度体检" data-desc="本机各区域体量、混乱度评分与已回收清单，扫描本机得出，非全网调研。" data-tags="[&quot;本机扫描&quot;,&quot;文件管理&quot;]" data-date="2026-12-19"><img class="thumb" src="thumbs/07-file-mess-map.jpg" alt="文件分布混乱度体检首屏缩略图"><div class="body"><h3><a class="tlink" href="pages/07-file-mess-map.html">文件分布混乱度体检</a></h3><p class="desc">本机各区域体量、混乱度评分与已回收清单，扫描本机得出，非全网调研。</p><div class="meta"><span>2026-12-19</span><span class="tags">本机扫描 · 文件管理</span></div></div></article></div></section>
+<section class="group"><h2>全网调研可视化<span class="count">10条</span></h2><div class="grid"><article class="card" data-id="11-topic-11" data-search="中国与世界的能源发展：发电、核能、风光与去向 2026-12-19 · 12路并行调研 · 以2025年全年数据为主（含2026年最新统计与预测） 新调研 亿千瓦 中国 光伏 中立 增长 亿千瓦时 twh 发电量 风电 核电 同比增长 万千瓦 全国 ember 累计 煤电 电力 二手 下降 年底 占比 截至 electricity iea 超过 万亿 global 装机容量 中电联 转述 风光 预计 转载 美国 达到 新疆 一手 energy 累计装机 solar" data-title="中国与世界的能源发展：发电、核能、风光与去向" data-desc="2026-12-19 · 12路并行调研 · 以2025年全年数据为主（含2026年最新统计与预测）" data-tags="[&quot;新调研&quot;]" data-date="2026-12-19" data-added="2026-12-20T06:04:19.931Z" data-seq="10"><img class="thumb t-light" src="thumbs/11-topic-11.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/11-topic-11.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/11-topic-11.html">中国与世界的能源发展：发电、核能、风光与去向</a></h3><p class="desc">2026-12-19 · 12路并行调研 · 以2025年全年数据为主（含2026年最新统计与预测）</p><div class="meta"><span>2026-12-19</span><span class="tags">新调研</span></div></div></article><article class="card" data-id="10-ai" data-search="各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图 2026-12-19 · 11路并行调研 · 224条带出处的记录 · 国内与海外 新调研 用户 pro claude 额度 中立 chatgpt 美元 免费 转述 会员 抵制 小时 deepseek 付费 豆包 模型 gemini 工作 生成 anthropic google plus 任务 限额 企业 怀疑 订阅 code openai max copilot ultra 美国 api 认为 gpt 开发者 官方 月活 腾讯" data-title="各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图" data-desc="2026-12-19 · 11路并行调研 · 224条带出处的记录 · 国内与海外" data-tags="[&quot;新调研&quot;]" data-date="2026-12-19" data-added="2026-12-20T05:59:08.160Z" data-seq="9"><img class="thumb t-light" src="thumbs/10-ai.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/10-ai.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/10-ai.html">各家AI都被拿来做啥？用途、优势、订阅与吐槽全景图</a></h3><p class="desc">2026-12-19 · 11路并行调研 · 224条带出处的记录 · 国内与海外</p><div class="meta"><span>2026-12-19</span><span class="tags">新调研</span></div></div></article><article class="card" data-id="09-ai" data-search="人与AI的合作协同：效率、信任与分工图谱 2026-12-19 · 十路并行调研 · 148条带出处的记录 新调研 工作 任务 二手 人工智能 信任 开发者 企业 中立 岗位 生成 欢迎 矛盾 怀疑 gpt 中国 技能 每天 实验 样本 影响 算法 员工 暴露 替代 组织 chatgpt 决策 调查 代理 冲击 医生 完成 收入 机器 生成式 管理 美国 个百分点 人类 对照" data-title="人与AI的合作协同：效率、信任与分工图谱" data-desc="2026-12-19 · 十路并行调研 · 148条带出处的记录" data-tags="[&quot;新调研&quot;]" data-date="2026-12-19" data-added="2026-12-20T05:21:11.413Z" data-seq="8"><img class="thumb t-light" src="thumbs/09-ai.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/09-ai.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/09-ai.html">人与AI的合作协同：效率、信任与分工图谱</a></h3><p class="desc">2026-12-19 · 十路并行调研 · 148条带出处的记录</p><div class="meta"><span>2026-12-19</span><span class="tags">新调研</span></div></div></article><article class="card" data-id="08-topic-8" data-search="自旋电子学近三年：突破、量产与争议 2023-12至2026-12 · 10路并行调研 · 188条带出处记录 · 截至2026-12-19 自旋电子学 凝聚态物理 量产进展 学术争议 mram 量产 芯片 sot 亿美元 技术 emram 写入 everspin 市场 中立 团队 万美元 实验 英寸 产线 器件 欢迎 产品 实现 台积电 三星 中国 怀疑 工艺 研发 亿元 容量 完成 预计 反铁磁 功耗 核查 nature 产业 科学 tmr 成果 stt 新闻" data-title="自旋电子学近三年：突破、量产与争议" data-desc="2023-12至2026-12 · 10路并行调研 · 188条带出处记录 · 截至2026-12-19" data-tags="[&quot;自旋电子学&quot;,&quot;凝聚态物理&quot;,&quot;量产进展&quot;,&quot;学术争议&quot;]" data-date="2026-12-19" data-added="2026-12-19T19:13:07.179Z" data-seq="7"><img class="thumb t-light" src="thumbs/08-topic-8.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/08-topic-8.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/08-topic-8.html">自旋电子学近三年：突破、量产与争议</a></h3><p class="desc">2023-12至2026-12 · 10路并行调研 · 188条带出处记录 · 截至2026-12-19</p><div class="meta"><span>2026-12-19</span><span class="tags">自旋电子学 · 凝聚态物理 · 量产进展 · 学术争议</span></div></div></article><article class="card" data-id="06-ai-public-opinion" data-search="AI这么强，网上的人怎么看 14路并行调研、613条带出处的记录，简中与全球、官方与社区对照。 公众舆论 AI争议 社媒 公众舆论 AI争议 社媒 数学 科学 模型 抵制 美国 openai 中国 中立 证明 发布 论文 怀疑 anthropic 人类 生成 公开 数据中心 数学家 欢迎 调查 解决 作者 发现 美元 实验 公司 用户 认为 矛盾 科研 工作 工具 训练 技术 头条 全球 nature 预测 验证 能力" data-title="AI这么强，网上的人怎么看" data-desc="14路并行调研、613条带出处的记录，简中与全球、官方与社区对照。" data-tags="[&quot;公众舆论&quot;,&quot;AI争议&quot;,&quot;社媒&quot;]" data-date="2026-12-19" data-added="2026-12-19T00:00:00" data-seq="5"><img class="thumb t-light" src="thumbs/06-ai-public-opinion.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/06-ai-public-opinion.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/06-ai-public-opinion.html">AI这么强，网上的人怎么看</a></h3><p class="desc">14路并行调研、613条带出处的记录，简中与全球、官方与社区对照。</p><div class="meta"><span>2026-12-19</span><span class="tags">公众舆论 · AI争议 · 社媒</span></div></div></article><article class="card" data-id="05-ai-division-of-labor" data-search="AI时代的分工与优势 6份调研笔记，工作模式、能力涨跌、学习方式与反向证据。 AI融合 就业 分工 AI融合 就业 分工 中国 岗位 anthropic 技能 工作 招聘 升值 职业 全球 开发者 能力 管理 企业 行业 机器人 智能体 生成 美国 贬值 员工 pwc 学习 调查 判断 同比 技术 工具 教师 认为 增长 暴露 占比 小时 任务 客服 下降 医生 人员 要求 业晴雨表" data-title="AI时代的分工与优势" data-desc="6份调研笔记，工作模式、能力涨跌、学习方式与反向证据。" data-tags="[&quot;AI融合&quot;,&quot;就业&quot;,&quot;分工&quot;]" data-date="2026-12-19" data-added="2026-12-19T00:00:00" data-seq="4"><img class="thumb t-light inv" src="thumbs/05-ai-division-of-labor.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/05-ai-division-of-labor.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/05-ai-division-of-labor.html">AI时代的分工与优势</a></h3><p class="desc">6份调研笔记，工作模式、能力涨跌、学习方式与反向证据。</p><div class="meta"><span>2026-12-19</span><span class="tags">AI融合 · 就业 · 分工</span><a class="sec" href="pages/04-ai-industry-fusion.html">姊妹页：融合度全景</a></div></div></article><article class="card" data-id="04-ai-industry-fusion" data-search="AI与各行业融合度全景 12份调研笔记，行业采用率、投入规模与三种统计口径的差别。 AI融合 行业 预测 AI融合 行业 预测 中国 全球 美国 企业 生成 机器人 算力 亿美元 制造 使用率 生成式 医疗 国家 工业 能源 信息 岗位 hai 渗透率 模型 stanford 人工智能 金融 science 亿元 万亿 市场 应用 科学 投资 欧盟 软件 客服 智能体 工厂 未来 物流 科研" data-title="AI与各行业融合度全景" data-desc="12份调研笔记，行业采用率、投入规模与三种统计口径的差别。" data-tags="[&quot;AI融合&quot;,&quot;行业&quot;,&quot;预测&quot;]" data-date="2026-12-19" data-added="2026-12-19T00:00:00" data-seq="3"><img class="thumb t-light inv" src="thumbs/04-ai-industry-fusion.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/04-ai-industry-fusion.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/04-ai-industry-fusion.html">AI与各行业融合度全景</a></h3><p class="desc">12份调研笔记，行业采用率、投入规模与三种统计口径的差别。</p><div class="meta"><span>2026-12-19</span><span class="tags">AI融合 · 行业 · 预测</span><a class="sec" href="pages/05-ai-division-of-labor.html">姊妹页：分工与优势</a></div></div></article><article class="card" data-id="03-agent-usage" data-search="把Agent用到最强：改哪些习惯 8路并行调研、60条一手来源，讲清任务说法、上下文与边界怎么管。 Agent 使用习惯 工程实践 Agent 使用习惯 工程实践 anthropic 官方 任务 claude 上下文 agent 文件 规则 工具 code 验证 token agents 描述 社区 上限 模型 规则文件 bar 成本 文档 配置 工程博客 多代理 engineering 提示词 nolima 子代理 完成 mcp 压缩 学术 adobe mast lmu context google 失败 测试 要求" data-title="把Agent用到最强：改哪些习惯" data-desc="8路并行调研、60条一手来源，讲清任务说法、上下文与边界怎么管。" data-tags="[&quot;Agent&quot;,&quot;使用习惯&quot;,&quot;工程实践&quot;]" data-date="2026-12-19" data-added="2026-12-19T00:00:00" data-seq="2"><img class="thumb t-light inv" src="thumbs/03-agent-usage.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/03-agent-usage.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/03-agent-usage.html">把Agent用到最强：改哪些习惯</a></h3><p class="desc">8路并行调研、60条一手来源，讲清任务说法、上下文与边界怎么管。</p><div class="meta"><span>2026-12-19</span><span class="tags">Agent · 使用习惯 · 工程实践</span></div></div></article><article class="card" data-id="02-ev-brand-reputation" data-search="新能源汽车品牌口碑 34个品牌与系别，简中与海外口碑对照，覆盖大陆、欧洲、北美、日本。 汽车 新能源 品牌口碑 汽车 新能源 品牌口碑 中国 口碑 海外 简中 品牌 销量 认可 ncap 口碑分 万辆 可靠 智驾 电动 美国 互联网 可靠性 区域 投诉 零售 海外口碑 简中口碑 品牌口 懂车帝 比亚迪 电动车 公开 召回 满分 续航 rivian 满意度 特斯拉 车质网 垫底 媒体 安全 欧洲" data-title="新能源汽车品牌口碑" data-desc="34个品牌与系别，简中与海外口碑对照，覆盖大陆、欧洲、北美、日本。" data-tags="[&quot;汽车&quot;,&quot;新能源&quot;,&quot;品牌口碑&quot;]" data-date="2026-12-18" data-added="2026-12-18T00:00:00" data-seq="1"><img class="thumb t-light" src="thumbs/02-ev-brand-reputation.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/02-ev-brand-reputation.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/02-ev-brand-reputation.html">新能源汽车品牌口碑</a></h3><p class="desc">34个品牌与系别，简中与海外口碑对照，覆盖大陆、欧洲、北美、日本。</p><div class="meta"><span>2026-12-18</span><span class="tags">汽车 · 新能源 · 品牌口碑</span><a class="sec" href="pages/02-ev-brand-reputation-data.md">数据底稿</a></div></div></article><article class="card" data-id="01-ai-reputation" data-search="四大AI口碑图版 ChatGPT、Gemini、Claude、Grok的简中口碑，含昵称黑话与国产模型对照。 AI口碑 模型对比 简中社区 AI口碑 模型对比 简中社区 国产 美元 口碑 claude token 模型 国外 deepseek 会话 国际 支出 词云 账单 openrouter 定性编码 越高越 两边 分数 占比 大小 开源 指数 文圈 真实 科研 简中 被骂 视频 订阅 artificial analysis ventures chatgpt deepswe flash menlo grok opus 国产四强 国产最高" data-title="四大AI口碑图版" data-desc="ChatGPT、Gemini、Claude、Grok的简中口碑，含昵称黑话与国产模型对照。" data-tags="[&quot;AI口碑&quot;,&quot;模型对比&quot;,&quot;简中社区&quot;]" data-date="2026-12-18" data-added="2026-12-18T00:00:00" data-seq="0"><img class="thumb t-light" src="thumbs/01-ai-reputation.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/01-ai-reputation.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/01-ai-reputation.html">四大AI口碑图版</a></h3><p class="desc">ChatGPT、Gemini、Claude、Grok的简中口碑，含昵称黑话与国产模型对照。</p><div class="meta"><span>2026-12-18</span><span class="tags">AI口碑 · 模型对比 · 简中社区</span></div></div></article></div></section><section class="group"><h2>本机扫描<span class="count">1条</span></h2><div class="grid"><article class="card" data-id="07-file-mess-map" data-search="文件分布混乱度体检 本机各区域体量、混乱度评分与已回收清单，扫描本机得出，非全网调研。 本机扫描 文件管理 本机扫描 文件管理 目录 codex qoder 会话 缓存 自动生成 已清 副本 工具 版本 documents seadrive 同步 agents mumax3 命名 复核 环境 科研 antigravity chatgpt project comsol graph work 手动纪律 论文研读 同步盘 混乱度 保留 全部 区域 安装 提交 文件 重复 scratch zotero build 会话目录" data-title="文件分布混乱度体检" data-desc="本机各区域体量、混乱度评分与已回收清单，扫描本机得出，非全网调研。" data-tags="[&quot;本机扫描&quot;,&quot;文件管理&quot;]" data-date="2026-12-19" data-added="2026-12-19T00:00:00" data-seq="6"><img class="thumb t-light" src="thumbs/07-file-mess-map.jpg" alt="" loading="lazy"><img class="thumb t-dark" src="thumbs/07-file-mess-map.dark.jpg" alt="" loading="lazy"><div class="body"><h3><a class="tlink" href="pages/07-file-mess-map.html">文件分布混乱度体检</a></h3><p class="desc">本机各区域体量、混乱度评分与已回收清单，扫描本机得出，非全网调研。</p><div class="meta"><span>2026-12-19</span><span class="tags">本机扫描 · 文件管理</span></div></div></article></div></section>
 
 <footer>生成日期2026-12-20 · 内容为公开信息调研汇总</footer>
 
@@ -231,13 +286,41 @@ function apply(){
   $('#empty').hidden=n>0;
 }
 function sortCards(){
+  var dir=state.order==='desc'?1:-1;
   grids.forEach(function(g){
     $$('.card',g).sort(function(a,b){
-      var x=a.dataset.date,y=b.dataset.date;
-      return state.order==='desc'?(x<y?1:x>y?-1:0):(x>y?1:x<y?-1:0);
+      var x=a.dataset.added||'',y=b.dataset.added||'';
+      if(x!==y)return (x<y?1:-1)*dir;
+      x=a.dataset.date||'';y=b.dataset.date||'';
+      if(x!==y)return (x<y?1:-1)*dir;
+      return (Number(b.dataset.seq||0)-Number(a.dataset.seq||0))*dir;
     }).forEach(function(c){g.appendChild(c)});
   });
 }
+function curTheme(){return document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light'}
+function paintTheme(){
+  var t=curTheme();
+  $$('.chip[data-set-theme]').forEach(function(b){
+    var on=b.dataset.setTheme===t;
+    b.classList.toggle('on',on);
+    b.setAttribute('aria-pressed',on?'true':'false');
+  });
+}
+$$('.chip[data-set-theme]').forEach(function(b){
+  b.addEventListener('click',function(){
+    var t=b.dataset.setTheme==='dark'?'dark':'light';
+    try{localStorage.setItem('viz-theme',t)}catch(e){}
+    // 存不进去时也记住这是手动选择，系统切色不再覆盖它
+    document.documentElement.dataset.themeManual='1';
+    document.documentElement.setAttribute('data-theme',t);
+    paintTheme();
+  });
+  b.disabled=false;
+});
+try{
+  var themeMedia=window.matchMedia('(prefers-color-scheme: dark)');
+  if(themeMedia&&themeMedia.addEventListener)themeMedia.addEventListener('change',paintTheme);
+}catch(e){}
 
 var q=$('#q'),ta=$('#topic');
 q.addEventListener('input',function(){state.q=q.value;apply()});
@@ -270,16 +353,21 @@ function jobHtml(j){
   if(log)h+='<details class="jlog"><summary>日志摘要</summary><pre>'+esc(log)+'</pre></details>';
   return h+'</li>';
 }
-var lastJobs='';
+// 两张任务列表分开比对、分开重绘：进行中的始终可见，已完成的收在折叠区里，轮询不会把展开状态冲掉
+// 缓存用 null 起步：首次轮询即使拿到空列表，也要把静态快照里已过时的任务清掉
+var lastActive=null,lastDone=null;
 function renderJobs(list){
-  var box=$('#jlist');
-  var html=(list||[]).slice().sort(function(a,b){
+  var sorted=(list||[]).slice().sort(function(a,b){
     return a.createdAt<b.createdAt?1:a.createdAt>b.createdAt?-1:0;
-  }).map(jobHtml).join('');
-  if(html===lastJobs)return;
-  lastJobs=html;
-  box.innerHTML=html;
-  $('#jempty').hidden=html.length>0;
+  });
+  var active=sorted.filter(function(j){return (ST[j.status]?j.status:'queued')!=='done'});
+  var done=sorted.filter(function(j){return (ST[j.status]?j.status:'queued')==='done'});
+  var ah=active.map(jobHtml).join(''),dh=done.map(jobHtml).join('');
+  if(ah!==lastActive){lastActive=ah;$('#jlist').innerHTML=ah}
+  if(dh!==lastDone){lastDone=dh;$('#jdlist').innerHTML=dh}
+  $('#jdone-n').textContent=done.length;
+  $('#jdone').hidden=!done.length;
+  $('#jempty').hidden=!!(ah||dh);
 }
 
 // 在线状态与「进行中」状态分开维护：轮询只更新在线状态与任务列表，绝不解除进行中的禁用
@@ -364,22 +452,30 @@ $('#reshot').addEventListener('click',function(){
       var stamp=Date.now();
       var list=(d&&Array.isArray(d.thumbs))?d.thumbs:null;
       if(list){
-        // 逐张换图：新地址带时间戳立刻可见；原本是占位块的直接换成 <img>
+        // 逐张换图：新地址带时间戳立刻可见；原本是占位块的直接换成两张 <img>
+        var REL=/^thumbs\/[A-Za-z0-9._-]+$/;
         list.forEach(function(x){
-          if(!x||!x.id||!x.thumb)return;
+          if(!x||!x.id||typeof x.thumb!=='string'||!REL.test(x.thumb))return;
+          var dark=(typeof x.dark==='string'&&REL.test(x.dark))?x.dark:null;
           $$('.card').forEach(function(c){
             if(String(c.dataset.id||'')!==String(x.id))return;
-            var src=x.thumb+'?t='+stamp;
-            var img=$('img.thumb',c);
-            if(img){img.setAttribute('src',src);return}
-            var ph=$('.thumb.thumb-ph',c);
-            if(ph&&ph.parentNode){
-              var ni=document.createElement('img');
-              ni.className='thumb';
-              ni.setAttribute('src',src);
-              ni.setAttribute('alt',(c.dataset.title||'')+'首屏缩略图');
-              ph.parentNode.replaceChild(ni,ph);
+            var li=$('img.t-light',c),di=$('img.t-dark',c);
+            if(!li||!di){
+              var ph=$('.thumb.thumb-ph',c);
+              if(!ph||!ph.parentNode)return;
+              var frag=document.createDocumentFragment();
+              li=document.createElement('img');li.className='thumb t-light';
+              di=document.createElement('img');di.className='thumb t-dark';
+              frag.appendChild(li);frag.appendChild(di);
+              ph.parentNode.replaceChild(frag,ph);
             }
+            var qs='?t='+Date.now();
+            li.setAttribute('src',x.thumb+qs);
+            di.setAttribute('src',(dark||x.thumb)+qs);
+            di.classList.toggle('inv',!dark);
+            // 有深色变体时浅色图就是原生浅色；没有变体时接口没给明暗值就保持浅色图现状
+            if(dark||x.tone==='light')li.classList.remove('inv');
+            else if(x.tone==='dark')li.classList.add('inv');
           });
         });
       }else{
@@ -397,6 +493,7 @@ $('#reshot').addEventListener('click',function(){
 
 if(location.protocol.indexOf('http')!==0)setOffline(true);
 syncButtons();
+paintTheme();
 apply();
 poll();
 setInterval(poll,5000);

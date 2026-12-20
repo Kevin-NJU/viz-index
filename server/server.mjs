@@ -793,8 +793,40 @@ setInterval(() => {
   retryPendingIndex().catch(() => {});
 }, INDEX_RETRY_MS).unref?.();
 
+async function removeOldDarkThumb(darkRel) {
+  const dir = path.join(rootDir, 'thumbs');
+  const name = path.posix.basename(darkRel);
+  try {
+    const expectedDir = path.join(await fsp.realpath(rootDir), 'thumbs');
+    if (foldCase(await fsp.realpath(dir)) !== foldCase(expectedDir)) {
+      throw new Error('thumbs目录指向其他位置');
+    }
+    // Windows文件查找不区分大小写，先核对实际文件名。
+    const entries = await fsp.readdir(dir, { withFileTypes: true });
+    const file = entries.find((entry) => entry.name === name);
+    if (!file) return;
+    if (!file.isFile()) throw new Error('旧深色缩略图不是普通文件');
+    await fsp.unlink(path.join(dir, name));
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.warn(`[server] 删除旧深色缩略图失败（${name}）：${e.message}`);
+  }
+}
+
+async function thumbMissing(rel) {
+  const st = await fsp.stat(path.join(rootDir, rel)).catch(() => null);
+  return !st?.isFile() || st.size === 0;
+}
+
+// 截图、写目录与删旧图一起排队，避免两个刷新请求交错处理同一份封面。
+let thumbsRefreshQueue = Promise.resolve();
 async function handleThumbsRefresh(req, res) {
   const body = await readJsonBody(req, res);
+  const run = thumbsRefreshQueue.then(() => refreshThumbs(body, res));
+  thumbsRefreshQueue = run.catch(() => {});
+  return run;
+}
+
+async function refreshThumbs(body, res) {
   // 状态变更：顺带补做上次失败的入口页重建
   if (indexRetryPending) await tryWriteIndex();
 
@@ -826,16 +858,17 @@ async function handleThumbsRefresh(req, res) {
   const results = [];
   const failed = [];
   for (const item of targets) {
-    const pageRel = normalizeRel(item.page);
-    const outRel = normalizeRel(item.thumb) || `thumbs/${item.id}.jpg`;
-    // 入口页生成时这个缩略图文件是否缺失（缺失 → 入口页渲染成占位块）
-    let missingBefore = false;
-    try {
-      const st = await fsp.stat(path.join(rootDir, outRel));
-      if (!st.isFile()) missingBefore = true;
-    } catch {
-      missingBefore = true;
+    if (typeof item.id !== 'string' || !/^[A-Za-z0-9._-]+$/.test(item.id) || isBadSegment(item.id)) {
+      failed.push({ id: item.id, error: '条目ID不能用作缩略图文件名' });
+      continue;
     }
+    const pageRel = normalizeRel(item.page);
+    const stem = `thumbs/${item.id}`;
+    const darkRel = `${stem}.dark.jpg`;
+    const storedThumb = normalizeRel(item.thumb);
+    const outRel = storedThumb.replace(/\.jpe?g$/i, '.jpg') === `${stem}.jpg` ? storedThumb : `${stem}.jpg`;
+    const lightMissingBefore = await thumbMissing(outRel);
+    const darkMissingBefore = item.thumbDark === darkRel && await thumbMissing(darkRel);
     try {
       const r = await makeThumb({ rootDir, pageRel, outRel });
       const newRel = r && typeof r.outRel === 'string' && r.outRel ? normalizeRel(r.outRel) : outRel;
@@ -845,7 +878,10 @@ async function handleThumbsRefresh(req, res) {
           `[server] 缩略图会话清理有问题（${item.id}）：cleanupFailed=${!!r.cleanupFailed} ${r.cleanupError || ''}`,
         );
       }
-      results.push({ id: item.id, thumb: newRel, missingBefore });
+      const dark = normalizeRel(r?.darkOutRel) === darkRel ? darkRel : null;
+      const tone = r?.tone === 'dark' ? 'dark' : 'light';
+      const missingBefore = lightMissingBefore || (dark !== null && darkMissingBefore);
+      results.push({ id: item.id, thumb: newRel, dark, tone, darkRel, missingBefore });
     } catch (e) {
       console.warn(`[server] 重截缩略图失败（${item.id}）：${e.message}`);
       if (e && (e.cleanupFailed || e.cleanupError)) {
@@ -861,6 +897,7 @@ async function handleThumbsRefresh(req, res) {
   }
 
   const updated = [];
+  const staleDark = [];
   let changed = false;
   await withCatalogLock(async () => {
     const cat = await readCatalog(rootDir);
@@ -871,6 +908,26 @@ async function handleThumbsRefresh(req, res) {
         it.thumb = r.thumb;
         changed = true;
       }
+      if (r.dark) {
+        if (it.thumbDark !== r.dark) {
+          it.thumbDark = r.dark;
+          changed = true;
+        }
+        if (Object.hasOwn(it, 'thumbTone')) {
+          delete it.thumbTone;
+          changed = true;
+        }
+      } else {
+        if (Object.hasOwn(it, 'thumbDark')) {
+          delete it.thumbDark;
+          changed = true;
+        }
+        if (it.thumbTone !== r.tone) {
+          it.thumbTone = r.tone;
+          changed = true;
+        }
+        staleDark.push(r.darkRel);
+      }
       updated.push(r.id);
     }
     if (changed) {
@@ -878,15 +935,17 @@ async function handleThumbsRefresh(req, res) {
       await writeCatalogAtomic(rootDir, cat);
     }
   });
+  // 目录成功落盘后再删除旧图，避免写入失败时留下指向已删除文件的条目。
+  for (const darkRel of staleDark) await removeOldDarkThumb(darkRel);
 
-  // 补图：只要有条目原本缺文件（入口页是占位），即使路径没变也要重建入口，否则下次打开仍是占位
+  // 路径没变也要重建，才能替换入口页里已有的占位或反色图。
   const needRebuild = results.some((r) => r.missingBefore);
   if (changed || needRebuild) await tryWriteIndex();
   // thumbs：给前端换图/补占位块用的真实缩略图路径
   sendJson(res, 200, {
     ok: true,
     updated,
-    thumbs: results.map((r) => ({ id: r.id, thumb: r.thumb })),
+    thumbs: results.map(({ id, thumb, dark, tone }) => ({ id, thumb, dark, tone })),
     failed,
   });
 }

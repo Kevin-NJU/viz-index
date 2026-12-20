@@ -3,7 +3,7 @@
 //
 // 契约（后端按这个调用）：
 //   export async function makeThumb({ rootDir, pageRel, outRel, width = 1280, height = 800 })
-//     → { outRel, bytes, cleanupFailed, cleanupError }
+//     → { outRel, bytes, darkOutRel, darkBytes, tone, cleanupFailed, cleanupError }
 //   rootDir : viz-index 根目录绝对路径
 //   pageRel : 如 'pages/01-ai-reputation.html'
 //   outRel  : 如 'thumbs/01-ai-reputation.jpg'
@@ -16,8 +16,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import { inflateSync } from 'node:zlib';
 
 const MAX_BYTES = 150 * 1024;
+const JPEG_QUALITIES = [80, 65, 50, 38];
 const CLI_TIMEOUT_MS = 180000;
 const CLOSE_TIMEOUT_MS = 30000;
 
@@ -338,15 +340,17 @@ function cli(args, cwd, timeoutMs = CLI_TIMEOUT_MS) {
 }
 
 /** 生成一段 run-code 用的截图函数，写进临时文件（避免命令行转义中文/空格） */
-function writeShotCode(dir, { outAbs, quality, width, height, resize }) {
-  const file = path.join(dir, `shot-${quality}-${resize ? 'r' : 'n'}.js`);
+function writeShotCode(dir, { outAbs, quality, colorScheme, resizeTo }) {
+  const file = path.join(dir, 'shot.js');
+  const format = quality === undefined ? "type: 'png'" : `type: 'jpeg', quality: ${quality}`;
   const body = [
     'async (page) => {',
-    resize ? `  await page.setViewportSize({ width: ${width}, height: ${height} });` : '',
+    resizeTo ? `  await page.setViewportSize({ width: ${resizeTo.w}, height: ${resizeTo.h} });` : '',
+    `  await page.emulateMedia({ colorScheme: '${colorScheme}' });`,
     "  try { await page.waitForLoadState('networkidle', { timeout: 8000 }); } catch (e) {}",
     '  try { await page.evaluate(() => (document.fonts && document.fonts.ready) ? document.fonts.ready.then(() => true) : true); } catch (e) {}',
     '  await page.waitForTimeout(700);',
-    `  await page.screenshot({ path: ${JSON.stringify(toPosix(outAbs))}, type: 'jpeg', quality: ${quality}, scale: 'css' });`,
+    `  await page.screenshot({ path: ${JSON.stringify(toPosix(outAbs))}, ${format}, scale: 'css', animations: 'disabled' });`,
     "  return 'ok';",
     '}',
   ]
@@ -354,6 +358,70 @@ function writeShotCode(dir, { outAbs, quality, width, height, resize }) {
     .join('\n');
   fs.writeFileSync(file, body, 'utf8');
   return file;
+}
+
+function paeth(a, b, c) {
+  const estimate = a + b - c;
+  const da = Math.abs(estimate - a);
+  const db = Math.abs(estimate - b);
+  const dc = Math.abs(estimate - c);
+  if (da <= db && da <= dc) return a;
+  return db <= dc ? b : c;
+}
+
+/** 浏览器截图为非隔行的8位RGB/RGBA PNG，反滤波后计算整图的加权平均亮度。 */
+function pngTone(file) {
+  const png = fs.readFileSync(file);
+  if (png.readBigUInt64BE(0) !== 0x89504e470d0a1a0an || png.toString('ascii', 12, 16) !== 'IHDR') {
+    throw new Error('PNG文件头无效');
+  }
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const colorType = png[25];
+  if (!width || !height || png[24] !== 8 || ![2, 6].includes(colorType) || png[28] !== 0) {
+    throw new Error('不支持的PNG截图格式');
+  }
+
+  const chunks = [];
+  for (let offset = 8; offset + 12 <= png.length;) {
+    const length = png.readUInt32BE(offset);
+    const type = png.toString('ascii', offset + 4, offset + 8);
+    const end = offset + 8 + length;
+    if (end + 4 > png.length) throw new Error('PNG数据不完整');
+    if (type === 'IDAT') chunks.push(png.subarray(offset + 8, end));
+    if (type === 'IEND') break;
+    offset = end + 4;
+  }
+
+  const channels = colorType === 2 ? 3 : 4;
+  const stride = width * channels;
+  const length = (stride + 1) * height;
+  const pixels = inflateSync(Buffer.concat(chunks), { maxOutputLength: length });
+  if (pixels.length !== length) throw new Error('PNG像素数据长度错误');
+  let total = 0;
+  for (let y = 0; y < height; y++) {
+    const start = y * (stride + 1) + 1;
+    const filter = pixels[start - 1];
+    if (filter > 4) throw new Error('未知的PNG行滤波方式');
+    if (filter !== 0) {
+      for (let x = 0; x < stride; x++) {
+        const i = start + x;
+        const left = x >= channels ? pixels[i - channels] : 0;
+        const up = y > 0 ? pixels[i - stride - 1] : 0;
+        const upLeft = y > 0 && x >= channels ? pixels[i - stride - 1 - channels] : 0;
+        switch (filter) {
+          case 1: pixels[i] += left; break;
+          case 2: pixels[i] += up; break;
+          case 3: pixels[i] += (left + up) >> 1; break;
+          case 4: pixels[i] += paeth(left, up, upLeft); break;
+        }
+      }
+    }
+    for (let x = start; x < start + stride; x += channels) {
+      total += 2126 * pixels[x] + 7152 * pixels[x + 1] + 722 * pixels[x + 2];
+    }
+  }
+  return total < 0.5 * 255 * 10000 * width * height ? 'dark' : 'light';
 }
 
 /**
@@ -488,6 +556,9 @@ async function shootThumb({ root, pageAbs, pageRel, rel, outAbs, width, height, 
   let close = null;
   let srv = null;
   let bytes = 0;
+  let darkOutRel = null;
+  let darkBytes = 0;
+  let tone = 'light';
   let mainError = null;
   let browserTouched = false;
 
@@ -508,50 +579,43 @@ async function shootThumb({ root, pageAbs, pageRel, rel, outAbs, width, height, 
     }
     await runCli(['--session', session, 'resize', String(w), String(h)], tmp);
 
+    const capture = async (opts) => {
+      const code = writeShotCode(tmp, opts);
+      await runCli(['--session', session, 'run-code', '--filename', toPosix(code)], tmp);
+      if (srv.getPageStatus() !== 200) {
+        throw new Error('页面导航失败：候选截图前页面未成功加载');
+      }
+    };
+    const dropCandidate = (file) => {
+      try {
+        fs.rmSync(file, { force: true });
+      } catch (e) {
+        console.warn(`[shot] 删除临时截图失败（${file}）：${e.message}`);
+      }
+    };
+
     /**
      * 所有压缩/降质尝试都只写同目录的临时文件；
      * 只有「普通文件 + 非空 + 魔数正确 + 大小 ≤ 150KiB」的候选才会被采纳。
      */
-    const attempt = async (quality, resizeTo) => {
+    const attempt = async (quality, resizeTo, colorScheme = 'light') => {
       const tmpOut = path.join(
         path.dirname(outAbs),
         `.shot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`,
       );
-      const code = writeShotCode(tmp, {
-        outAbs: tmpOut,
-        quality,
-        width: resizeTo ? resizeTo.w : w,
-        height: resizeTo ? resizeTo.h : h,
-        resize: Boolean(resizeTo),
-      });
       try {
-        await runCli(['--session', session, 'run-code', '--filename', toPosix(code)], tmp);
-        if (srv.getPageStatus() !== 200) {
-          throw new Error('页面导航失败：候选截图前页面未成功加载');
-        }
+        await capture({ outAbs: tmpOut, quality, colorScheme, resizeTo });
         const size = validateImageFile(tmpOut);
-        return { tmpOut, size };
+        return { tmpOut, size, quality };
       } catch (e) {
-        try {
-          fs.rmSync(tmpOut, { force: true });
-        } catch {
-          /* 忽略：临时产物留在同目录也不影响报错 */
-        }
+        dropCandidate(tmpOut);
         throw e;
       }
     };
 
     let chosen = null;
     let lastErr = null;
-    const dropCandidate = (c) => {
-      try {
-        fs.rmSync(c.tmpOut, { force: true });
-      } catch {
-        /* ignore */
-      }
-    };
-
-    for (const q of [80, 65, 50, 38]) {
+    for (const q of JPEG_QUALITIES) {
       if (chosen) break;
       try {
         const c = await attempt(q, null);
@@ -579,14 +643,50 @@ async function shootThumb({ root, pageAbs, pageRel, rel, outAbs, width, height, 
         `缩略图生成失败：所有候选均未通过校验（${lastErr && lastErr.message ? lastErr.message : '未知原因'}）`,
       );
     }
-    // 全程只有这一次发布：不合格的候选一个都不会落到最终路径
     try {
       await moveIntoPlace(chosen.tmpOut, outAbs);
     } catch (e) {
-      dropCandidate(chosen);
+      dropCandidate(chosen.tmpOut);
       throw e;
     }
     bytes = chosen.size;
+
+    const preview = path.join(tmp, 'tone.png');
+    try {
+      await capture({ outAbs: preview, colorScheme: 'light' });
+      tone = pngTone(preview);
+    } catch (e) {
+      console.warn(`[shot] 无法判断缩略图亮度（${pageRel}），按浅色处理：${e.message}`);
+    } finally {
+      dropCandidate(preview);
+    }
+
+    const darkRel = rel.replace(/\.jpe?g$/i, '.dark.jpg');
+    lastErr = null;
+    for (const q of [chosen.quality, ...JPEG_QUALITIES.filter((value) => value < chosen.quality)]) {
+      let dark;
+      let reference;
+      try {
+        dark = await attempt(q, null, 'dark');
+        // 降质后也要用同档位的浅色JPEG比较，避免把压缩差异误当成配色变化。
+        if (q !== chosen.quality) reference = await attempt(q, null);
+        if (fs.readFileSync(dark.tmpOut).equals(fs.readFileSync(reference?.tmpOut ?? outAbs))) {
+          lastErr = null;
+          break;
+        }
+        await moveIntoPlace(dark.tmpOut, safeJoin(root, darkRel));
+        darkOutRel = toPosix(darkRel);
+        darkBytes = dark.size;
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+      } finally {
+        if (dark) dropCandidate(dark.tmpOut);
+        if (reference) dropCandidate(reference.tmpOut);
+      }
+    }
+    if (lastErr) console.warn(`[shot] 深色缩略图生成失败（${pageRel}）：${lastErr.message}`);
   } catch (e) {
     mainError = e;
   }
@@ -642,7 +742,7 @@ async function shootThumb({ root, pageAbs, pageRel, rel, outAbs, width, height, 
     throw mainError;
   }
 
-  return { outRel: toPosix(rel), bytes, cleanupFailed, cleanupError };
+  return { outRel: toPosix(rel), bytes, darkOutRel, darkBytes, tone, cleanupFailed, cleanupError };
 }
 
 export default makeThumb;

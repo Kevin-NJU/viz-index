@@ -385,16 +385,32 @@ function cardHtml(it, ctx = {}) {
     (it.needsJs ? '<span class="tag">需JS渲染</span>' : '') +
     extras;
   const pageOk = isSafeRel(it.page);
-  const thumbOk = isSafeRel(it.thumb) && hasThumb(it.thumb);
-  const thumbHtml = thumbOk
-    ? `<img class="thumb" src="${esc(it.thumb)}" alt="${esc(it.title)}首屏缩略图">`
-    : `<div class="thumb thumb-ph" role="img" aria-label="无缩略图">无缩略图</div>`;
+  const lightOk = isSafeRel(it.thumb) && hasThumb(it.thumb);
+  const darkOk = isSafeRel(it.thumbDark) && hasThumb(it.thumbDark);
+  // 单套配色的页面只有一张图，与主题明暗相反时反色；thumbTone 只在没有深色变体时有效
+  const nativeDark = !darkOk && it.thumbTone === 'dark';
+  const light = lightOk
+    ? { src: it.thumb, inv: nativeDark }
+    : darkOk
+      ? { src: it.thumbDark, inv: true }
+      : null;
+  const dark = darkOk
+    ? { src: it.thumbDark, inv: false }
+    : lightOk
+      ? { src: it.thumb, inv: !nativeDark }
+      : null;
+  const thumbImg = (cls, img) =>
+    img ? `<img class="thumb ${cls}${img.inv ? ' inv' : ''}" src="${esc(img.src)}" alt="" loading="lazy">` : '';
+  const thumbHtml = !light && !dark
+    ? `<div class="thumb thumb-ph" role="img" aria-label="无缩略图">无缩略图</div>`
+    : thumbImg('t-light', light) + thumbImg('t-dark', dark);
   const titleHtml = pageOk
     ? `<a class="tlink" href="${esc(it.page)}">${esc(it.title)}</a>`
     : `<span class="tlink">${esc(it.title)}</span>`;
   return (
     `<article class="card" data-id="${esc(it.id || '')}" data-search="${esc(search)}" data-title="${esc(it.title)}" ` +
-    `data-desc="${esc(it.desc)}" data-tags="${esc(JSON.stringify(tags))}" data-date="${esc(it.date || '')}">` +
+    `data-desc="${esc(it.desc)}" data-tags="${esc(JSON.stringify(tags))}" data-date="${esc(it.date || '')}" ` +
+    `data-added="${esc(ctx.sortTime ? ctx.sortTime(it) : '')}" data-seq="${Number.isInteger(ctx.seq) ? ctx.seq : ''}">` +
     thumbHtml +
     `<div class="body"><h3>${titleHtml}</h3>` +
     `<p class="desc">${esc(it.desc)}</p><div class="meta">${meta}</div></div></article>`
@@ -425,13 +441,21 @@ function jobHtml(j, titles) {
 
 const CSS = `
 :root{
-  color-scheme:light dark;
+  color-scheme:light;
   --bg:#f4f6f9; --panel:#ffffff; --line:#e1e5ec; --text:#15181e; --muted:#5a6472; --faint:#8791a0;
   --accent:#2f6feb; --chip:#eef1f6; --warn:#b06a00; --warnbg:#fdf1dc; --ok:#1a7f37; --bad:#c0392b;
   --shadow:0 1px 2px rgba(16,24,40,.05),0 10px 26px rgba(16,24,40,.06);
 }
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0c0e12; --panel:#14181f; --line:#242a35; --text:#e9ecf2; --muted:#98a2b3; --faint:#6c7686;
+  --accent:#6c9bff; --chip:#1b2029; --warn:#e6b25c; --warnbg:#2a2214; --ok:#4cc38a; --bad:#ff8a7a;
+  --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 32px rgba(0,0,0,.35);
+}
+/* 脚本被禁用时没有 data-theme，退回跟随系统深浅色 */
 @media (prefers-color-scheme:dark){
-  :root{
+  :root:not([data-theme]){
+    color-scheme:dark;
     --bg:#0c0e12; --panel:#14181f; --line:#242a35; --text:#e9ecf2; --muted:#98a2b3; --faint:#6c7686;
     --accent:#6c9bff; --chip:#1b2029; --warn:#e6b25c; --warnbg:#2a2214; --ok:#4cc38a; --bad:#ff8a7a;
     --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 32px rgba(0,0,0,.35);
@@ -447,6 +471,8 @@ body{
 }
 .wrap{max-width:1200px;margin:0 auto;padding:40px 24px 56px}
 header.top{padding-bottom:22px;border-bottom:1px solid var(--line)}
+.hrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
+.theme{display:flex;gap:6px}
 h1{margin:0 0 8px;font-size:28px;line-height:1.25;letter-spacing:.3px}
 .sub{margin:0;color:var(--muted);font-size:14px}
 .ns{margin:18px 0 0;font-size:13px;color:var(--warn);background:var(--warnbg);border-radius:10px;padding:8px 12px}
@@ -489,12 +515,26 @@ code{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12.5px}
 .jlog{margin-top:6px;font-size:12.5px;color:var(--muted)}
 .jlog pre{margin:6px 0 0;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all;background:var(--chip);border-radius:8px;padding:8px 10px;font-size:12px}
 .jempty{margin:12px 2px 0;font-size:13px;color:var(--faint)}
+.jdone{margin-top:12px}
+.jdone > summary{
+  display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;padding:4px 2px;border-radius:8px;
+  font-size:13.5px;font-weight:600;color:var(--muted);
+}
+.jdone > summary::-webkit-details-marker{display:none}
+.jdone > summary:hover{color:var(--accent)}
+.jdone > summary::before{
+  content:"";width:0;height:0;border-left:5px solid currentColor;
+  border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .16s ease;
+}
+.jdone[open] > summary::before{transform:rotate(90deg)}
+.jdone .jlist{margin-top:10px}
 .filters{margin-top:20px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .chip{
   font:inherit;font-size:12.5px;color:var(--muted);background:var(--chip);border:1px solid var(--line);
   border-radius:999px;padding:4px 12px;cursor:pointer;
 }
-.chip:hover{border-color:var(--accent)}
+.chip:hover:not(:disabled){border-color:var(--accent)}
+.chip:disabled{cursor:default;opacity:.6}
 .chip.on{color:#fff;background:var(--accent);border-color:var(--accent)}
 .sortbtn{margin-left:auto}
 .empty{margin:26px 0 0;padding:20px;text-align:center;color:var(--muted);font-size:14px;border:1px dashed var(--line);border-radius:14px}
@@ -514,7 +554,16 @@ code{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12.5px}
 .card:focus-within{border-color:var(--accent)}
 .thumb{
   display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top center;
-  background:#0c0e12;border-bottom:1px solid var(--line);
+  background:var(--chip);border-bottom:1px solid var(--line);
+}
+/* 单套配色的封面在相反主题下反色，整页封面明暗一致 */
+.thumb.inv{filter:invert(1) hue-rotate(180deg)}
+.thumb.t-dark{display:none}
+:root[data-theme="dark"] .thumb.t-light{display:none}
+:root[data-theme="dark"] .thumb.t-dark{display:block}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme]) .thumb.t-light{display:none}
+  :root:not([data-theme]) .thumb.t-dark{display:block}
 }
 .thumb.thumb-ph{
   display:flex;align-items:center;justify-content:center;
@@ -590,13 +639,41 @@ function apply(){
   $('#empty').hidden=n>0;
 }
 function sortCards(){
+  var dir=state.order==='desc'?1:-1;
   grids.forEach(function(g){
     $$('.card',g).sort(function(a,b){
-      var x=a.dataset.date,y=b.dataset.date;
-      return state.order==='desc'?(x<y?1:x>y?-1:0):(x>y?1:x<y?-1:0);
+      var x=a.dataset.added||'',y=b.dataset.added||'';
+      if(x!==y)return (x<y?1:-1)*dir;
+      x=a.dataset.date||'';y=b.dataset.date||'';
+      if(x!==y)return (x<y?1:-1)*dir;
+      return (Number(b.dataset.seq||0)-Number(a.dataset.seq||0))*dir;
     }).forEach(function(c){g.appendChild(c)});
   });
 }
+function curTheme(){return document.documentElement.getAttribute('data-theme')==='dark'?'dark':'light'}
+function paintTheme(){
+  var t=curTheme();
+  $$('.chip[data-set-theme]').forEach(function(b){
+    var on=b.dataset.setTheme===t;
+    b.classList.toggle('on',on);
+    b.setAttribute('aria-pressed',on?'true':'false');
+  });
+}
+$$('.chip[data-set-theme]').forEach(function(b){
+  b.addEventListener('click',function(){
+    var t=b.dataset.setTheme==='dark'?'dark':'light';
+    try{localStorage.setItem('viz-theme',t)}catch(e){}
+    // 存不进去时也记住这是手动选择，系统切色不再覆盖它
+    document.documentElement.dataset.themeManual='1';
+    document.documentElement.setAttribute('data-theme',t);
+    paintTheme();
+  });
+  b.disabled=false;
+});
+try{
+  var themeMedia=window.matchMedia('(prefers-color-scheme: dark)');
+  if(themeMedia&&themeMedia.addEventListener)themeMedia.addEventListener('change',paintTheme);
+}catch(e){}
 
 var q=$('#q'),ta=$('#topic');
 q.addEventListener('input',function(){state.q=q.value;apply()});
@@ -629,16 +706,21 @@ function jobHtml(j){
   if(log)h+='<details class="jlog"><summary>日志摘要</summary><pre>'+esc(log)+'</pre></details>';
   return h+'</li>';
 }
-var lastJobs='';
+// 两张任务列表分开比对、分开重绘：进行中的始终可见，已完成的收在折叠区里，轮询不会把展开状态冲掉
+// 缓存用 null 起步：首次轮询即使拿到空列表，也要把静态快照里已过时的任务清掉
+var lastActive=null,lastDone=null;
 function renderJobs(list){
-  var box=$('#jlist');
-  var html=(list||[]).slice().sort(function(a,b){
+  var sorted=(list||[]).slice().sort(function(a,b){
     return a.createdAt<b.createdAt?1:a.createdAt>b.createdAt?-1:0;
-  }).map(jobHtml).join('');
-  if(html===lastJobs)return;
-  lastJobs=html;
-  box.innerHTML=html;
-  $('#jempty').hidden=html.length>0;
+  });
+  var active=sorted.filter(function(j){return (ST[j.status]?j.status:'queued')!=='done'});
+  var done=sorted.filter(function(j){return (ST[j.status]?j.status:'queued')==='done'});
+  var ah=active.map(jobHtml).join(''),dh=done.map(jobHtml).join('');
+  if(ah!==lastActive){lastActive=ah;$('#jlist').innerHTML=ah}
+  if(dh!==lastDone){lastDone=dh;$('#jdlist').innerHTML=dh}
+  $('#jdone-n').textContent=done.length;
+  $('#jdone').hidden=!done.length;
+  $('#jempty').hidden=!!(ah||dh);
 }
 
 // 在线状态与「进行中」状态分开维护：轮询只更新在线状态与任务列表，绝不解除进行中的禁用
@@ -723,22 +805,30 @@ $('#reshot').addEventListener('click',function(){
       var stamp=Date.now();
       var list=(d&&Array.isArray(d.thumbs))?d.thumbs:null;
       if(list){
-        // 逐张换图：新地址带时间戳立刻可见；原本是占位块的直接换成 <img>
+        // 逐张换图：新地址带时间戳立刻可见；原本是占位块的直接换成两张 <img>
+        var REL=/^thumbs\/[A-Za-z0-9._-]+$/;
         list.forEach(function(x){
-          if(!x||!x.id||!x.thumb)return;
+          if(!x||!x.id||typeof x.thumb!=='string'||!REL.test(x.thumb))return;
+          var dark=(typeof x.dark==='string'&&REL.test(x.dark))?x.dark:null;
           $$('.card').forEach(function(c){
             if(String(c.dataset.id||'')!==String(x.id))return;
-            var src=x.thumb+'?t='+stamp;
-            var img=$('img.thumb',c);
-            if(img){img.setAttribute('src',src);return}
-            var ph=$('.thumb.thumb-ph',c);
-            if(ph&&ph.parentNode){
-              var ni=document.createElement('img');
-              ni.className='thumb';
-              ni.setAttribute('src',src);
-              ni.setAttribute('alt',(c.dataset.title||'')+'首屏缩略图');
-              ph.parentNode.replaceChild(ni,ph);
+            var li=$('img.t-light',c),di=$('img.t-dark',c);
+            if(!li||!di){
+              var ph=$('.thumb.thumb-ph',c);
+              if(!ph||!ph.parentNode)return;
+              var frag=document.createDocumentFragment();
+              li=document.createElement('img');li.className='thumb t-light';
+              di=document.createElement('img');di.className='thumb t-dark';
+              frag.appendChild(li);frag.appendChild(di);
+              ph.parentNode.replaceChild(frag,ph);
             }
+            var qs='?t='+Date.now();
+            li.setAttribute('src',x.thumb+qs);
+            di.setAttribute('src',(dark||x.thumb)+qs);
+            di.classList.toggle('inv',!dark);
+            // 有深色变体时浅色图就是原生浅色；没有变体时接口没给明暗值就保持浅色图现状
+            if(dark||x.tone==='light')li.classList.remove('inv');
+            else if(x.tone==='dark')li.classList.add('inv');
           });
         });
       }else{
@@ -756,6 +846,7 @@ $('#reshot').addEventListener('click',function(){
 
 if(location.protocol.indexOf('http')!==0)setOffline(true);
 syncButtons();
+paintTheme();
 apply();
 poll();
 setInterval(poll,5000);
@@ -778,12 +869,20 @@ function buildHtml(catalog, jobs, ctx = {}) {
   for (const it of items) if (it.id) titles[it.id] = it.title || it.id;
 
   const groupOf = (it) => (it.group === 'local' ? 'local' : 'web');
+  // 入库时刻：条目自带 addedAt 优先，其次按任务状态里的 itemIds 反查创建时间，都没有时退回当天零点
+  const jobTime = new Map();
+  for (const j of jobs) for (const id of j.itemIds) if (!jobTime.has(id)) jobTime.set(id, j.createdAt);
+  const sortTime = (it) => String(it.addedAt || jobTime.get(it.id) || (it.date ? `${it.date}T00:00:00` : ''));
   const byGroup = { web: [], local: [] };
-  items.forEach((it, i) => byGroup[groupOf(it)].push({ it, i }));
+  items.forEach((it, i) => byGroup[groupOf(it)].push({ it, i, seq: i, t: sortTime(it) }));
   for (const k of Object.keys(byGroup)) {
+    // 最新在前：入库时刻 → 日期 → 目录里的先后（越靠后越新），前端切换排序时用同一组键
+    // 入库时刻缺失的条目按当天零点参与比较，不会仅因为没有时间戳就被排到更早的条目后面
     byGroup[k].sort((a, b) => {
+      if (a.t !== b.t) return a.t < b.t ? 1 : -1;
       const x = String(a.it.date || ''), y = String(b.it.date || '');
-      return x < y ? 1 : x > y ? -1 : a.i - b.i;
+      if (x !== y) return x < y ? 1 : -1;
+      return b.i - a.i;
     });
   }
 
@@ -792,7 +891,7 @@ function buildHtml(catalog, jobs, ctx = {}) {
     if (!list.length) return '';
     return (
       `<section class="group"><h2>${g.name}<span class="count">${list.length}条</span></h2>` +
-      `<div class="grid">${list.map((x) => cardHtml(x.it, ctx)).join('')}</div></section>`
+      `<div class="grid">${list.map((x) => cardHtml(x.it, { hasThumb: ctx.hasThumb, sortTime, seq: x.seq })).join('')}</div></section>`
     );
   }).join('');
 
@@ -800,7 +899,11 @@ function buildHtml(catalog, jobs, ctx = {}) {
     '<button type="button" class="chip on" data-tag="">全部</button>' +
     tags.map((t) => `<button type="button" class="chip" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
 
-  const jobsHtml = jobs.map((j) => jobHtml(j, titles)).join('');
+  // 进行中的任务始终可见；已完成的默认收起，避免历史任务把主页撑长
+  const activeJobs = jobs.filter((j) => j.status !== 'done');
+  const doneJobs = jobs.filter((j) => j.status === 'done');
+  const activeJobsHtml = activeJobs.map((j) => jobHtml(j, titles)).join('');
+  const doneJobsHtml = doneJobs.map((j) => jobHtml(j, titles)).join('');
   const webN = byGroup.web.length, localN = byGroup.local.length;
   const sub =
     `共${items.length}页` +
@@ -822,6 +925,18 @@ function buildHtml(catalog, jobs, ctx = {}) {
 <title>调研可视化总入口</title>
 <link rel="icon" href="assets/favicon.svg?v=2" type="image/svg+xml">
 <link rel="alternate icon" href="assets/favicon-32.png?v=2" type="image/png">
+<script>
+// 主题：先读用户上次的选择，没有就跟随系统；必须排在样式表之前，避免首屏先亮后暗闪一下
+(function(){try{
+  var d=document.documentElement,m=null;
+  try{m=window.matchMedia('(prefers-color-scheme: dark)')}catch(e){}
+  function pick(){var v='';try{v=localStorage.getItem('viz-theme')||''}catch(e){}
+    return v==='dark'||v==='light'?v:(m&&m.matches?'dark':'light')}
+  function apply(){d.setAttribute('data-theme',pick())}
+  apply();
+  if(m&&m.addEventListener)m.addEventListener('change',function(){if(d.dataset.themeManual==='1')return;apply()});
+}catch(e){}})();
+</script>
 <script>
 // 双击打开（file://）时先用 <script> 探测本机服务：只有对方原样回显我们发的 token 才跳转，
 // 端口上别的 200 脚本骗不了它；不在跑就留在本页看提示条
@@ -845,7 +960,13 @@ function buildHtml(catalog, jobs, ctx = {}) {
 <div class="wrap">
 
 <header class="top">
-  <h1>调研可视化总入口</h1>
+  <div class="hrow">
+    <h1>调研可视化总入口</h1>
+    <div class="theme" role="group" aria-label="配色">
+      <button type="button" class="chip" data-set-theme="light" aria-pressed="false" disabled>明亮</button>
+      <button type="button" class="chip" data-set-theme="dark" aria-pressed="false" disabled>暗夜</button>
+    </div>
+  </div>
   <p class="sub">${esc(sub)}</p>
   <noscript><p class="ns">当前未启用JavaScript：全部卡片、标签与任务快照均为静态内容，可完整阅读；搜索、筛选与下单功能不可用。</p></noscript>
 </header>
@@ -868,7 +989,11 @@ function buildHtml(catalog, jobs, ctx = {}) {
     <button type="submit" class="btn primary" id="go" disabled>开始调研</button>
   </form>
   <p class="note" id="jobmsg" hidden></p>
-  <ul class="jlist" id="jlist">${jobsHtml}</ul>
+  <ul class="jlist" id="jlist">${activeJobsHtml}</ul>
+  <details class="jdone" id="jdone"${doneJobs.length ? '' : ' hidden'}>
+    <summary>已完成的任务<span class="count" id="jdone-n">${doneJobs.length}</span></summary>
+    <ul class="jlist" id="jdlist">${doneJobsHtml}</ul>
+  </details>
   <p class="jempty" id="jempty"${jobs.length ? ' hidden' : ''}>暂无调研任务</p>
 </section>
 
