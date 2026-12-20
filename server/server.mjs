@@ -212,12 +212,13 @@ async function serveFile(res, abs, stat, method, sandbox) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 子页面导航：← 上一级 / ⌂ 主页（静态 HTML，无 JS 也能用）            */
+/* 子页面主题与导航                                                    */
 /* ------------------------------------------------------------------ */
 
 const NAV_MARK = '<!--viz-nav-->';
-/** 两个足够长且 distinctive 的记号同时出现才算「已注入」，避免页面内容里恰好出现字串就跳过注入 */
-const NAV_SIGNS = ['id="viz-nav" style="position:fixed;left:14px;bottom:14px;', 'data-viz-up="1" href="http://127.0.0.1:'];
+const NAV_SIGNS = [NAV_MARK, 'id="viz-nav"'];
+const THEME_MARK = '<!--viz-theme-->';
+const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)';
 
 /** 只允许站内可服务路径：主页与单层 pages/*.html，文件名不得以点开头（与静态白名单一致） */
 const SAFE_PATH_RE = /^\/(?:index\.html|pages\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.html)$/;
@@ -244,12 +245,14 @@ async function loadCatalogItems() {
   }
 }
 
+function catalogPage(it) {
+  return typeof it?.page === 'string' ? normalizeRel(it.page).replace(/^\/+/, '') : '';
+}
+
 /** 父页面路径：catalog 里的 parent 指向另一个子页面就用它，否则回主页；父链成环时回主页 */
-function parentPathFor(items, relFromRoot) {
-  const pageOf = (it) => (it && typeof it.page === 'string' ? it.page.replace(/\\/g, '/').replace(/^\/+/, '') : '');
-  const norm = String(relFromRoot || '').replace(/\\/g, '/').replace(/^\/+/, '');
-  const item = items.find((i) => pageOf(i) === norm);
+function parentPathFor(items, item) {
   if (!item) return '/index.html';
+  const norm = catalogPage(item);
   const byId = new Map();
   for (const it of items) {
     if (it && typeof it.id === 'string') byId.set(it.id, it);
@@ -263,7 +266,7 @@ function parentPathFor(items, relFromRoot) {
     if (!parentId) break;
     const p = byId.get(parentId);
     if (!p) break;
-    const pp = pageOf(p);
+    const pp = catalogPage(p);
     if (!pp || seen.has(pp)) return '/index.html'; // 自指或成环：直接回主页
     seen.add(pp);
     if (!direct) direct = pp;
@@ -274,38 +277,209 @@ function parentPathFor(items, relFromRoot) {
   return '/index.html';
 }
 
-const NAV_BTN_STYLE =
-  "display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border-radius:999px;" +
-  "background:rgba(18,22,30,.84);color:#eef2f8;text-decoration:none;" +
-  "border:1px solid rgba(255,255,255,.18);box-shadow:0 6px 18px rgba(0,0,0,.28);";
+const PAGE_THEME_STYLE = `
+<style id="viz-theme-style">
+html[data-viz-pending]{visibility:hidden}
+html[data-viz-pending][data-theme="dark"]{background-color:#0c0e12}
+html[data-viz-pending][data-theme="light"]{background-color:#f6f7f9}
+html[data-viz-flip="1"],
+html[data-viz-flip="1"] :is(img,video,picture,canvas,iframe,embed,object):not(:is(img,video,picture,canvas,iframe,embed,object) *){
+  filter:invert(1) hue-rotate(180deg);
+}
+#viz-nav{
+  position:fixed;left:14px;bottom:14px;z-index:2147483000;
+  display:flex;gap:8px;align-items:center;
+  font:13px/1 'Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
+  --viz-nav-bg:rgba(18,22,30,.84);--viz-nav-fg:#eef2f8;--viz-nav-border:rgba(255,255,255,.18);
+  --viz-nav-shadow:rgba(0,0,0,.28);--viz-nav-accent:#6c9bff;
+}
+html[data-theme="light"]:not([data-viz-flip="1"]) #viz-nav,
+html[data-theme="dark"][data-viz-flip="1"] #viz-nav{
+  --viz-nav-bg:rgba(255,255,255,.86);--viz-nav-fg:#1b1f27;--viz-nav-border:rgba(0,0,0,.12);
+  --viz-nav-shadow:rgba(0,0,0,.12);--viz-nav-accent:#2f6feb;
+}
+#viz-nav > .viz-nav-button{
+  display:inline-flex;align-items:center;gap:6px;padding:9px 13px;border-radius:999px;
+  font:inherit;white-space:nowrap;cursor:pointer;text-decoration:none;
+  background:var(--viz-nav-bg);color:var(--viz-nav-fg);border:1px solid var(--viz-nav-border);
+  box-shadow:0 6px 18px var(--viz-nav-shadow);
+}
+#viz-nav > button:disabled{display:none}
+#viz-nav > [aria-pressed="true"]{border-color:var(--viz-nav-accent)}
+</style>`;
+
+// 这三个函数序列化为子页面内联脚本，在浏览器里运行。
+function initPageTheme(prefersDark, tone) {
+  try {
+    const root = document.documentElement;
+    const savedTheme = /^viztheme=(light|dark)(?:@\d{1,15})?;/.exec(window.name)?.[1];
+    root.dataset.theme = savedTheme ?? (window.matchMedia(prefersDark).matches ? 'dark' : 'light');
+    if (tone) root.dataset.vizTone = tone;
+    const showPage = () => root.removeAttribute('data-viz-pending');
+    document.addEventListener('DOMContentLoaded', showPage, { once: true });
+    window.setTimeout(showPage, 1500);
+    root.dataset.vizPending = '1';
+  } catch {
+    // 初始化失败时保留页面自身的样式。
+  }
+}
+
+function installPageTheme(prefersDark) {
+  const root = document.documentElement;
+  const originalConditions = new Map();
+  let override;
+
+  function collectMediaRules(container, dark, light, parents = []) {
+    let rules;
+    try {
+      rules = container.cssRules;
+    } catch {
+      return; // 沙箱可能无法读取链接样式表。
+    }
+    for (const rule of rules ?? []) {
+      if (rule instanceof CSSMediaRule) {
+        if (/prefers-color-scheme\s*:\s*dark\b/i.test(rule.conditionText)) dark.push({ rule, parents });
+        if (/prefers-color-scheme\s*:\s*light\b/i.test(rule.conditionText)) light.push(rule);
+      }
+      if (rule.cssRules) collectMediaRules(rule, dark, light, [...parents, rule]);
+    }
+  }
+
+  function setCondition(rule, condition) {
+    // Chromium也有只读的conditionText，MediaList可写入同一条件。
+    if (!Reflect.set(rule, 'conditionText', condition)) rule.media.mediaText = condition;
+  }
+
+  function darkCss({ rule, parents }) {
+    let css = Array.from(rule.cssRules, (child) => child.cssText).join('\n');
+    // 保留外层分组条件，例如@supports及视口宽度限制。
+    for (const parent of [...parents].reverse()) {
+      const text = parent.cssText;
+      css = text.slice(0, text.indexOf('{') + 1) + css + '}';
+    }
+    return css;
+  }
+
+  function backgroundTone(element) {
+    if (!element) return null;
+    const color = getComputedStyle(element).backgroundColor;
+    if (!/^rgba?\(/.test(color)) return null;
+    const [r, g, b, alpha = 1] = color.match(/[\d.]+/g).map(Number);
+    if (alpha === 0) return null;
+    return r * 0.2126 + g * 0.7152 + b * 0.0722 < 128 ? 'dark' : 'light';
+  }
+
+  window.__vizApplyTheme = (theme) => {
+    try {
+      for (const [rule, original] of originalConditions) setCondition(rule, original);
+      originalConditions.clear();
+      override?.remove();
+      override = undefined;
+      delete root.dataset.vizFlip;
+      root.dataset.theme = theme;
+
+      const dark = [];
+      const light = [];
+      for (const sheet of document.styleSheets ?? []) {
+        if (!sheet.disabled) collectMediaRules(sheet, dark, light);
+      }
+      if (dark.length || light.length) {
+        const systemTheme = window.matchMedia(prefersDark).matches ? 'dark' : 'light';
+        if (theme === systemTheme) return;
+        for (const rule of theme === 'dark' ? light : dark.map(({ rule }) => rule)) {
+          originalConditions.set(rule, rule.conditionText);
+          setCondition(rule, 'not all');
+        }
+        if (theme === 'dark' && dark.length) {
+          override = document.createElement('style');
+          override.textContent = dark.map(darkCss).join('\n');
+          document.head.append(override);
+        }
+      } else {
+        // 读取原来背景前撤掉临时底色。这里同步完成，不会在中间重绘。
+        root.removeAttribute('data-viz-pending');
+        const tone = root.dataset.vizTone || backgroundTone(document.body) || backgroundTone(root) || 'light';
+        if (tone !== theme) root.dataset.vizFlip = '1';
+      }
+    } catch {
+      // 配色调整失败也要让页面可见。
+    } finally {
+      root.removeAttribute('data-viz-pending');
+    }
+  };
+
+  if (root.dataset.theme) window.__vizApplyTheme(root.dataset.theme);
+}
+
+function initPageNav(base, safePath, prefersDark) {
+  try {
+    const nav = document.getElementById('viz-nav');
+    const up = nav.querySelector('[data-viz-up]');
+    const root = document.documentElement;
+    const stackText = () => /vizstack=(\[[\s\S]*\])\s*$/.exec(window.name)?.[1];
+    // 手动选择带时间戳（viztheme=主题@毫秒），主页只接受比本机记录更新的选择；跟随系统时不写主题段
+    const writeName = (theme, stack, stamp) => {
+      try {
+        window.name = stamp ? 'viztheme=' + theme + '@' + stamp + ';vizstack=' + stack : 'vizstack=' + stack;
+      } catch {
+        // 受限时仍保留静态导航。
+      }
+    };
+
+    let stack = [];
+    try {
+      const saved = JSON.parse(stackText() || '[]');
+      if (Array.isArray(saved)) stack = saved;
+    } catch {
+      // 栈无效时从当前页起步。
+    }
+    const current = location.pathname;
+    if (/(^|[#&])vizup\b/.test(location.hash)) stack = [current];
+    else if (stack.at(-1) !== current) stack.push(current);
+    stack = stack.slice(-20);
+    const currentStack = JSON.stringify(stack);
+    const savedTheme = /^viztheme=(light|dark)(?:@(\d{1,15}))?;/.exec(window.name);
+    const theme = savedTheme?.[1] || root.dataset.theme || (window.matchMedia(prefersDark).matches ? 'dark' : 'light');
+    writeName(theme, currentStack, savedTheme ? savedTheme[2] || String(Date.now()) : '');
+
+    const previous = stack.at(-2);
+    if (typeof previous === 'string' && previous !== current && safePath.test(previous)) {
+      up.href = base + previous + '#vizup';
+    }
+
+    const buttons = nav.querySelectorAll('[data-viz-theme]');
+    const updateButtons = (theme) => {
+      for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.vizTheme === theme));
+    };
+    updateButtons(theme);
+    document.addEventListener('DOMContentLoaded', () => {
+      if (typeof window.__vizApplyTheme !== 'function') return;
+      for (const button of buttons) {
+        button.addEventListener('click', () => {
+          const next = button.dataset.vizTheme;
+          writeName(next, stackText() || currentStack, String(Date.now()));
+          window.__vizApplyTheme(next);
+          updateButtons(next);
+        });
+        button.disabled = false;
+      }
+    }, { once: true });
+  } catch {
+    // 静态链接仍可用。
+  }
+}
 
 function buildNavSnippet(upPath) {
   const base = `http://127.0.0.1:${port}`;
   const upHref = escAttr(`${base}${SAFE_PATH_RE.test(upPath) ? upPath : '/index.html'}#vizup`);
   const homeHref = escAttr(`${base}/index.html`);
-  return (
-    `${NAV_MARK}<div id="viz-nav" style="position:fixed;left:14px;bottom:14px;` +
-    `z-index:2147483000;display:flex;gap:8px;align-items:center;` +
-    `font:13px/1 'Segoe UI','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;">` +
-    `<a data-viz-up="1" href="${upHref}" style="${NAV_BTN_STYLE}">← 上一级</a>` +
-    `<a data-viz-home="1" href="${homeHref}" style="${NAV_BTN_STYLE}">⌂ 主页</a>` +
-    `</div>` +
-    // 站内页面栈：普通跳转时「上一级」指向栈里的上一页；
-    // 经上一级按钮（带 #vizup）到达时清空来路，避免在页面与父页之间来回循环；
-    // 栈为空（直接打开）时保持静态父页面链接，绝不会跳到空白页或站外
-    `<script>(function(){try{var a=document.querySelector('[data-viz-up]');if(!a)return;` +
-    `var st=[];try{var m=String(window.name||'').match(/vizstack=(\\[[\\s\\S]*\\])\\s*$/);` +
-    `if(m){var v=JSON.parse(m[1]);if(Array.isArray(v))st=v;}}catch(e){st=[];}` +
-    `var cur=location.pathname;` +
-    `if(/(^|[#&])vizup\\b/.test(location.hash||'')){st=[cur];}` +
-    `else if(st[st.length-1]!==cur){st.push(cur);}` +
-    `if(st.length>20)st=st.slice(-20);` +
-    `try{window.name='vizstack='+JSON.stringify(st);}catch(e){}` +
-    `var prev=(st.length>=2)?st[st.length-2]:'';` +
-    `if(prev&&prev!==cur&&/^\\/(?:index\\.html|pages\\/[A-Za-z0-9_-][A-Za-z0-9._-]*\\.html)$/.test(prev)){` +
-    `a.setAttribute('href',${JSON.stringify(base)}+prev+'#vizup');}` +
-    `}catch(e){}})();</script>`
-  );
+  return `${NAV_MARK}<div id="viz-nav">
+  <a class="viz-nav-button" data-viz-up="1" href="${upHref}">← 上一级</a>
+  <a class="viz-nav-button" data-viz-home="1" href="${homeHref}">⌂ 主页</a>
+  <button class="viz-nav-button" data-viz-theme="light" type="button" aria-pressed="false" disabled>明亮</button>
+  <button class="viz-nav-button" data-viz-theme="dark" type="button" aria-pressed="false" disabled>暗夜</button>
+</div>
+<script>(${initPageNav})(${JSON.stringify(base)}, ${SAFE_PATH_RE}, ${JSON.stringify(SYSTEM_DARK_QUERY)});</script>`;
 }
 
 /** 标签结束位置（引号感知：属性值里的 > 不会截断） */
@@ -392,7 +566,10 @@ const NESTABLE_TAGS = new Set(['template']);
  *  - 游标单调前进，不会死循环。
  */
 function scanHtml(html) {
-  const found = { bodyEnd: -1, bodyStart: -1, headEnd: -1, headClose: -1, doctypeEnd: -1 };
+  const found = {
+    doctypeEnd: -1, htmlOpenEnd: -1, headOpenEnd: -1, headClose: -1, headEnd: -1,
+    bodyStart: -1, bodyEnd: -1, bodyClose: -1,
+  };
   let i = 0;
   while (i < html.length) {
     const lt = html.indexOf('<', i);
@@ -423,9 +600,15 @@ function scanHtml(html) {
     }
     if (name === '!doctype') {
       if (found.doctypeEnd < 0) found.doctypeEnd = next;
+    } else if (name === 'html') {
+      if (found.htmlOpenEnd < 0) found.htmlOpenEnd = next;
+    } else if (name === 'head') {
+      if (found.headOpenEnd < 0) found.headOpenEnd = next;
     } else if (name === 'body') {
       if (found.bodyEnd < 0) found.bodyEnd = next;
       if (found.bodyStart < 0) found.bodyStart = lt;
+    } else if (name === '/body') {
+      if (found.bodyClose < 0) found.bodyClose = lt;
     } else if (name === '/head') {
       if (found.headEnd < 0) found.headEnd = next;
       if (found.headClose < 0) found.headClose = lt;
@@ -435,28 +618,36 @@ function scanHtml(html) {
   return found;
 }
 
-/** 注入位置：优先 <body> 之后；没有就 </head> 之后；再没有就 doctype 之后（绝不落到 doctype 之前） */
-function injectNav(html, snippet) {
-  const p = scanHtml(html);
-  const at = p.bodyEnd >= 0 ? p.bodyEnd : p.headEnd >= 0 ? p.headEnd : p.doctypeEnd >= 0 ? p.doctypeEnd : 0;
-  return html.slice(0, at) + snippet + html.slice(at);
+/** 导航优先放在<body>后，缺省时放在</head>或文档开头的合法位置之后。 */
+function navInsertion(p, snippet) {
+  const at = p.bodyEnd >= 0 ? p.bodyEnd : p.headEnd >= 0 ? p.headEnd : Math.max(p.htmlOpenEnd, p.doctypeEnd, 0);
+  return { at, snippet };
+}
+
+function themeInsertions(html, p, tone) {
+  const head = p.headOpenEnd >= 0 ? p.headOpenEnd : Math.max(p.htmlOpenEnd, p.doctypeEnd, 0);
+  const tail = p.bodyClose >= 0 ? p.bodyClose : html.length;
+  const query = JSON.stringify(SYSTEM_DARK_QUERY);
+  return [
+    { at: head, snippet: `${THEME_MARK}<script>(${initPageTheme})(${query}, ${JSON.stringify(tone)});</script>${PAGE_THEME_STYLE}` },
+    { at: tail, snippet: `<script>(${installPageTheme})(${query});</script>` },
+  ];
 }
 
 /** 子页面自身没有 favicon：输出时补链接，应用窗口标题栏不回落默认图标。
  *  位置优先 </head> 前；无 head 就放 <body> 前（解析器会归进 head）；再没有就 doctype 后，绝不插到 doctype 前触发怪异模式 */
 const FAV_MARK = '<!--viz-fav-->';
-function injectFavicon(html) {
+function faviconInsertion(p) {
   const base = `http://127.0.0.1:${port}`;
   const link =
     FAV_MARK +
     `<link id="viz-fav" rel="icon" href="${base}/assets/favicon.svg?v=2" type="image/svg+xml">` +
     `<link rel="alternate icon" href="${base}/assets/favicon-32.png?v=2" type="image/png">`;
-  const p = scanHtml(html);
-  const at = p.headClose >= 0 ? p.headClose : p.bodyStart >= 0 ? p.bodyStart : p.doctypeEnd >= 0 ? p.doctypeEnd : 0;
-  return html.slice(0, at) + link + html.slice(at);
+  const at = p.headClose >= 0 ? p.headClose : p.bodyStart >= 0 ? p.bodyStart : Math.max(p.htmlOpenEnd, p.doctypeEnd, 0);
+  return { at, snippet: link };
 }
 
-/** 给 pages/ 下的 HTML 注入导航条后返回；已注入过则原样返回 */
+/** 给pages/下的HTML补主题、导航条及favicon，已存在的片段跳过。 */
 async function servePageWithNav(res, abs, stat, method, sandbox, relFromRoot) {
   let html;
   try {
@@ -465,12 +656,33 @@ async function servePageWithNav(res, abs, stat, method, sandbox, relFromRoot) {
     sendText(res, 500, `读取页面失败：${e && e.code ? e.code : e}`);
     return;
   }
-  if (!NAV_SIGNS.every((s) => html.includes(s))) {
+  const addNav = !NAV_SIGNS.every((s) => html.includes(s));
+  const addTheme = !(html.includes(THEME_MARK) && html.includes('id="viz-theme-style"'));
+  const positions = scanHtml(html);
+  const insertions = [];
+  let nav;
+  if (addNav || addTheme) {
     const items = await loadCatalogItems();
-    html = injectNav(html, buildNavSnippet(parentPathFor(items, relFromRoot)));
+    const item = items.find((it) => foldCase(catalogPage(it)) === foldCase(normalizeRel(relFromRoot)));
+    if (addTheme) {
+      const tone = item?.thumbTone === 'dark' && !item.thumbDark ? 'dark' : null;
+      insertions.push(...themeInsertions(html, positions, tone));
+    }
+    if (addNav) nav = navInsertion(positions, buildNavSnippet(parentPathFor(items, item)));
   }
-  if (!(html.includes(FAV_MARK) && html.includes('id="viz-fav"'))) html = injectFavicon(html);
-  const body = Buffer.from(html, 'utf8');
+  if (!(html.includes(FAV_MARK) && html.includes('id="viz-fav"'))) {
+    insertions.push(faviconInsertion(positions));
+  }
+  if (nav) insertions.push(nav);
+  // 同一位置按加入顺序输出，确保省略head时主题脚本也先运行。
+  let offset = 0;
+  const parts = [];
+  for (const { at, snippet } of insertions.sort((a, b) => a.at - b.at)) {
+    parts.push(html.slice(offset, at), snippet);
+    offset = at;
+  }
+  parts.push(html.slice(offset));
+  const body = Buffer.from(parts.join(''), 'utf8');
   const headers = {
     'content-type': 'text/html; charset=utf-8',
     'content-length': String(body.length),
