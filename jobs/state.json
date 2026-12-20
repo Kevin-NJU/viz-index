@@ -1,0 +1,68 @@
+{
+  "jobs": [
+    {
+      "id": "20261219-111307-topic",
+      "topic": "自旋电子学近三年的关键突破、量产进展与争议",
+      "status": "done",
+      "createdAt": "2026-12-19T19:13:07.179Z",
+      "startedAt": "2026-12-19T19:13:11.259Z",
+      "finishedAt": "2026-12-19T19:28:02.523Z",
+      "itemIds": [
+        "08-topic-8"
+      ],
+      "summary": "10路调研、188条记录",
+      "error": "",
+      "exitCode": 0,
+      "logFile": "jobs/20261219-111307-topic.log",
+      "runDir": "runs/20261219-111307-topic"
+    },
+    {
+      "id": "20261219-212111-ai",
+      "topic": "人与AI的合作协同",
+      "status": "done",
+      "createdAt": "2026-12-20T05:21:11.413Z",
+      "startedAt": "2026-12-20T05:21:13.477Z",
+      "finishedAt": "2026-12-20T05:41:29.827Z",
+      "itemIds": [
+        "09-ai"
+      ],
+      "summary": "10路调研、148条记录",
+      "error": "",
+      "exitCode": 0,
+      "logFile": "jobs/20261219-212111-ai.log",
+      "runDir": "runs/20261219-212111-ai"
+    },
+    {
+      "id": "20261219-215908-ai",
+      "topic": "各家AI都被人们拿来做啥任务，优势？各家的订阅情况，不同套餐用户的吐槽点？不同模型不同套餐的用户的身份工作处理的任务？",
+      "status": "done",
+      "createdAt": "2026-12-20T05:59:08.160Z",
+      "startedAt": "2026-12-20T05:59:12.159Z",
+      "finishedAt": "2026-12-20T06:40:13.399Z",
+      "itemIds": [
+        "10-ai"
+      ],
+      "summary": "11路调研、224条记录",
+      "error": "",
+      "exitCode": 0,
+      "logFile": "jobs/20261219-215908-ai.log",
+      "runDir": "runs/20261219-215908-ai"
+    },
+    {
+      "id": "20261219-220419-topic",
+      "topic": "中国与世界的能源发展，发电？核能？风光电等等一系列。什么分布，什么来源、什么去向，消耗大头？风向与未来方向？我要看地图",
+      "status": "done",
+      "createdAt": "2026-12-20T06:04:19.931Z",
+      "startedAt": "2026-12-20T06:40:15.946Z",
+      "finishedAt": "2026-12-20T07:34:48.086Z",
+      "itemIds": [
+        "11-topic-11"
+      ],
+      "summary": "12路调研、250条记录",
+      "error": "",
+      "exitCode": 0,
+      "logFile": "jobs/20261219-220419-topic.log",
+      "runDir": "runs/20261219-220419-topic"
+    }
+  ]
+}
