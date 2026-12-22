@@ -7,6 +7,7 @@ import { statSync, existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getPort } from './port.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(HERE, '..');
@@ -868,7 +869,7 @@ $('#reshot').addEventListener('click',function(){
             var qs='?t='+Date.now();
             li.setAttribute('src',x.thumb+qs);
             di.setAttribute('src',(dark||x.thumb)+qs);
-            di.classList.toggle('inv',!dark);
+            di.classList.toggle('inv',!dark&&x.tone!=='dark');
             // 有深色变体时浅色图就是原生浅色；没有变体时接口没给明暗值就保持浅色图现状
             if(dark||x.tone==='light')li.classList.remove('inv');
             else if(x.tone==='dark')li.classList.add('inv');
@@ -905,7 +906,7 @@ setInterval(poll,5000);
 `;
 function buildHtml(catalog, jobs, ctx = {}) {
   const items = (Array.isArray(catalog.items) ? catalog.items : []).filter((it) => it && typeof it === 'object');
-  const port = Number(catalog.port) > 0 ? Number(catalog.port) : 4320;
+  const port = getPort(catalog.port || 4320);
   const genDate = String(catalog.generatedAt || '').slice(0, 10);
 
   const tagCount = new Map();
@@ -1202,7 +1203,7 @@ export function writeIndex(rootDir) {
 /* ---------- 命令行 ---------- */
 
 function parseArgs(argv) {
-  let root = DEFAULT_ROOT;
+  let root = process.env.VIZ_ROOT || DEFAULT_ROOT;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--root') root = argv[++i] || root;

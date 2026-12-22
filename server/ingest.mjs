@@ -650,8 +650,14 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
     throw new Error('未找到可入库的调研产物（RESULT_HTML 缺失，工作目录内也没有可用的 .html）');
   }
 
-  await fsp.mkdir(path.join(root, 'pages'), { recursive: true });
-  await fsp.mkdir(path.join(root, 'thumbs'), { recursive: true });
+  const realRoot = await fsp.realpath(root);
+  for (const name of ['pages', 'thumbs']) {
+    const dir = path.join(root, name);
+    await fsp.mkdir(dir, { recursive: true });
+    if (dedupeKey(await fsp.realpath(dir)) !== dedupeKey(path.join(realRoot, name))) {
+      throw new Error(`${name}目录指向其他位置`);
+    }
+  }
 
   const items = [];
   const allocated = [];
@@ -691,9 +697,14 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
       allocatedSeqs.push(seq);
       const pageRel = `pages/${id}.html`;
       const pageAbs = path.join(root, 'pages', `${id}.html`);
-      // 发布的是刚才读过的那份字节，不是「再按路径读一次」
-      await fsp.writeFile(pageAbs, buf);
+      // 分配编号后若有其他写入者抢先创建文件，绝不覆盖或回滚对方的成果。
+      const page = await fsp.open(pageAbs, 'wx');
       written.push(pageAbs);
+      try {
+        await page.writeFile(buf);
+      } finally {
+        await page.close();
+      }
 
       const wantThumb = `thumbs/${id}.jpg`;
       // 只有缩略图真的生成成功（文件存在且大小 > 0）才写进 catalog，失败一律留空串，避免入口页裂图
@@ -713,9 +724,8 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
             );
           }
           const light = await checkThumbFile(root, r?.outRel);
-          if (light?.size > 0) {
+          if (light?.rel === wantThumb && light.size > 0) {
             thumbRel = light.rel;
-            if (!thumbExisted) written.push(light.abs);
           } else {
             console.warn(`[ingest] 缩略图路径无效或文件缺失、为空（${id}），catalog中thumb留空`);
           }
@@ -739,6 +749,10 @@ export async function ingestRun({ rootDir, runDir, jobId, baseUrl, deps = {}, re
             );
           }
         } finally {
+          if (!thumbExisted) {
+            const created = await checkThumbFile(root, wantThumb);
+            if (created) written.push(created.abs);
+          }
           if (!darkExisted) {
             const created = await checkThumbFile(root, wantDark);
             if (created) written.push(created.abs);

@@ -531,13 +531,10 @@ export async function makeThumb({ rootDir, pageRel, outRel, width = 1280, height
   const outAbs = safeJoin(root, rel);
   fs.mkdirSync(path.dirname(outAbs), { recursive: true });
 
-  // 锁键用真实父目录 + 文件名：经目录联接点绕到同一个物理文件的两条逻辑路径也共用一把锁
-  let realOutDir;
-  try {
-    realOutDir = fs.realpathSync(path.dirname(outAbs));
-  } catch {
-    realOutDir = path.dirname(outAbs);
-  }
+  // 拒绝经目录联接点写入其他位置，按真实路径串行写入。
+  const realOutDir = fs.realpathSync(path.dirname(outAbs));
+  const expectedDir = path.join(fs.realpathSync(root), path.relative(root, path.dirname(outAbs)));
+  if (foldCase(realOutDir) !== foldCase(expectedDir)) throw new Error('缩略图输出目录指向其他位置');
   const lockKey = foldCase(path.join(realOutDir, path.basename(outAbs)));
 
   const runCli = typeof cliOverride === 'function' ? cliOverride : cli;

@@ -1,0 +1,11 @@
+{
+  "name": "viz-index",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.mjs",
+    "build": "node server/build-index.mjs",
+    "check": "node tests/check.mjs",
+    "test": "node --test tests/core.test.mjs"
+  }
+}

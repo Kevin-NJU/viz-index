@@ -9,6 +9,10 @@ import zlib from 'node:zlib';
 
 /** 默认排除的目录（相对 rootDir 的顶层路径，忽略大小写） */
 const DEFAULT_EXCLUDE = [
+  '.git/',
+  '.gitignore',
+  'docs/reviews/',
+  'tests/',
   'runs/',
   'jobs/',
   'server/',
@@ -18,12 +22,6 @@ const DEFAULT_EXCLUDE = [
   '_selftest/',
   '.rebuild-pending',
   '.index-build.lock',
-  'review-brief.md',
-  'review-codex.md',
-  'review-codex-round2.md',
-  'review-codex-round3.md',
-  'review-codex-round4.md',
-  'review-qoder.md',
 ];
 
 /** 上限保护：单文件 512MB、累计 1GB */
@@ -79,6 +77,8 @@ async function walk(dir, base, out, excludes, depth = 0) {
   }
   entries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
   for (const e of entries) {
+    if (e.name.startsWith('.') || /\.(?:log|tmp)$/i.test(e.name)) continue;
+    if (!base && /^review-.*\.md$/i.test(e.name)) continue;
     const rel = base ? `${base}/${e.name}` : e.name;
     if (isExcluded(rel, excludes)) continue;
     if (e.isSymbolicLink()) continue; // 不跟随软链，避免环

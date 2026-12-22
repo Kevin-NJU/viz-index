@@ -10,13 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { startWorker, readState, enqueueJob, getLastLog } from './worker.mjs';
 import { readCatalog, writeCatalogAtomic, withCatalogLock } from './ingest.mjs';
 import { zipDir } from './zip.mjs';
+import { getPort } from './port.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = process.env.VIZ_ROOT
   ? path.resolve(process.env.VIZ_ROOT)
   : path.resolve(__dirname, '..');
 
-const port = Number.parseInt(process.env.VIZ_PORT || '4320', 10) || 4320;
+const port = getPort();
 const MAX_BODY = 1024 * 1024; // 1MB
 
 const MIME = {
@@ -852,6 +853,10 @@ async function handlePostJob(req, res) {
     return;
   }
   const topic = body.topic.trim();
+  if (topic.includes('\0')) {
+    sendJson(res, 400, { ok: false, error: '调研主题不能包含空字符' });
+    return;
+  }
   if (topic.length < 2) {
     sendJson(res, 400, { ok: false, error: '调研主题至少需要 2 个字符' });
     return;
@@ -1048,7 +1053,7 @@ async function refreshThumbs(body, res) {
   if (body.all === true) {
     targets = items.filter((it) => it && it.page);
   } else {
-    const id = String(body.id === undefined || body.id === null ? '' : body.id).trim();
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
     if (!id) {
       sendJson(res, 400, { ok: false, error: '需要提供 id，或 {"all":true}' });
       return;

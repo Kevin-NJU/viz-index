@@ -1,5 +1,11 @@
 .playwright-cli/
 runs/
+jobs/server.log
 jobs/*.log
 jobs/server.err
+jobs/pending.json*
+jobs/*.tmp
+.index-build.lock*
+.index.html.*.tmp
+.rebuild-pending*
 *.log

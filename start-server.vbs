@@ -1,16 +1,29 @@
 ' Start the viz-index local service if needed, then open the entry page.
 ' ASCII only: non-ASCII comments break under the ANSI code page.
-' Usage: wscript start-server.vbs [nobrowser]
+' Usage: wscript start-server.vbs [nobrowser|dryrun]
 Option Explicit
 
 Dim sh, root, url, i, ok, noBrowser
 Set sh = CreateObject("WScript.Shell")
 root = Left(WScript.ScriptFullName, InStrRev(WScript.ScriptFullName, "\") - 1)
 sh.CurrentDirectory = root
-url = "http://127.0.0.1:4320/"
+Dim env, port, portPattern
+Set env = sh.Environment("PROCESS")
+port = env("VIZ_PORT")
+If port = "" Then port = env("PORT")
+If port = "" Then port = "4320"
+Set portPattern = New RegExp
+portPattern.Pattern = "^[1-9][0-9]{0,4}$"
+If Not portPattern.Test(port) Then WScript.Quit 2
+If CLng(port) > 65535 Then WScript.Quit 2
+url = "http://127.0.0.1:" & port & "/"
 
 noBrowser = False
 If WScript.Arguments.Count > 0 Then
+  If LCase(WScript.Arguments(0)) = "dryrun" Then
+    If InStr(1, WScript.FullName, "cscript", 1) > 0 Then WScript.Echo "service=" & Probe(url & "api/health")
+    WScript.Quit 0
+  End If
   If LCase(WScript.Arguments(0)) = "nobrowser" Then noBrowser = True
 End If
 
@@ -34,11 +47,12 @@ If ok Then
     On Error GoTo 0
   End If
 Else
+  If noBrowser Then WScript.Quit 1
   MsgBox "Service did not start." & vbCrLf & "Run in this folder: node server\server.mjs", 48, "Viz Index"
 End If
 
 Function Probe(u)
-  Dim o
+  Dim o, body
   On Error Resume Next
   Set o = CreateObject("WinHttp.WinHttpRequest.5.1")
   If Err.Number <> 0 Then
@@ -58,6 +72,9 @@ Function Probe(u)
     Probe = False
     Exit Function
   End If
-  Probe = (o.Status = 200)
+  body = ""
+  If o.Status = 200 Then body = CStr(o.responseText)
   Err.Clear
+  On Error GoTo 0
+  Probe = (InStr(1, body, "{""ok"":true,""service"":""viz-index""", 0) = 1)
 End Function

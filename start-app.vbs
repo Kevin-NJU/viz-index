@@ -8,7 +8,16 @@ Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 root = Left(WScript.ScriptFullName, InStrRev(WScript.ScriptFullName, "\") - 1)
 sh.CurrentDirectory = root
-url = "http://127.0.0.1:4320/"
+Dim env, port, portPattern
+Set env = sh.Environment("PROCESS")
+port = env("VIZ_PORT")
+If port = "" Then port = env("PORT")
+If port = "" Then port = "4320"
+Set portPattern = New RegExp
+portPattern.Pattern = "^[1-9][0-9]{0,4}$"
+If Not portPattern.Test(port) Then WScript.Quit 2
+If CLng(port) > 65535 Then WScript.Quit 2
+url = "http://127.0.0.1:" & port & "/"
 profile = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\VizIndexApp"
 
 mode = ""
@@ -60,6 +69,7 @@ If ok Then
     On Error GoTo 0
   End If
 Else
+  If mode = "nobrowser" Then WScript.Quit 1
   MsgBox "Service did not start." & vbCrLf & "Run in this folder: node server\server.mjs", 48, "Viz Index"
 End If
 

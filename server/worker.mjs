@@ -4,7 +4,7 @@
 // 契约：export function startWorker({ rootDir, getBaseUrl })
 
 import { spawn } from 'node:child_process';
-import { promises as fsp, createWriteStream, readFileSync, existsSync } from 'node:fs';
+import { promises as fsp, createWriteStream, readFileSync, statSync, accessSync, constants } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import { ingestRun, slugify, writeJsonAtomic } from './ingest.mjs';
@@ -209,102 +209,99 @@ export async function enqueueJob(rootDir, topic) {
 /* 命令解析：绕开 cmd.exe，保证多行 prompt 能安全传参                    */
 /* ------------------------------------------------------------------ */
 
-function findOnPath(name) {
-  const isWin = process.platform === 'win32';
-  const rawPath = process.env.PATH || '';
-  const dirs = rawPath.split(isWin ? ';' : ':').filter(Boolean);
-  const exts = isWin
-    ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
-    : [''];
-  const base = path.basename(name);
-  const hasExt = /\.[a-z0-9]+$/i.test(base);
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const candidate = path.join(dir, hasExt && isWin ? base : base + ext);
-      try {
-        if (existsSync(candidate)) return candidate;
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return null;
-}
+const isWin = process.platform === 'win32';
+const scriptExt = /\.(?:[cm]?js)$/i;
 
-function findNode() {
-  return findOnPath('node') || process.execPath;
-}
-
-/** 从 .cmd/.bat 包装脚本里找出真正要跑的 .cjs/.mjs/.js 入口 */
-function readShimTarget(cmdPath) {
-  let text = '';
+function isFile(file) {
   try {
-    text = readFileSync(cmdPath, 'utf8');
+    return statSync(file).isFile();
   } catch {
-    return null;
+    return false;
   }
-  const dir = path.dirname(cmdPath);
-  const matches = text.match(/["']?[^"'\s]*\.(?:cjs|mjs|js)["']?/gi) || [];
-  for (const raw of matches.reverse()) {
-    let p = raw.replace(/^["']|["']$/g, '');
-    p = p.replace(/%~?dp0%?/gi, dir).replace(/%dp0%/gi, dir);
-    p = p.replace(/[\\/]+/g, path.sep);
-    try {
-      if (existsSync(p)) return p;
-    } catch {
-      /* ignore */
+}
+
+function findCommand(name) {
+  // 显式路径失效时不能拿同名PATH程序替代。
+  if (path.isAbsolute(name) || /[\\/]/.test(name) || scriptExt.test(name)) {
+    const file = path.resolve(name);
+    return isFile(file) ? file : null;
+  }
+  const exts = isWin && !path.extname(name) ? ['.exe', '.cmd', '.bat'] : [''];
+  for (const raw of (process.env.PATH || '').split(path.delimiter)) {
+    const dir = raw.trim().replace(/^"|"$/g, '');
+    if (!dir) continue;
+    for (const ext of exts) {
+      const file = path.resolve(dir, name + ext);
+      if (isFile(file)) return file;
     }
   }
   return null;
 }
 
-/**
- * 解析出最终 spawn 形态。
- * 只允许三种安全形态，一律 shell:false + 参数数组：
- *   ① 目标是 .mjs/.cjs/.js        → node <脚本> + args
- *   ② Windows 下解析到 .exe/.com   → 直接 spawn
- *   ③ .cmd/.bat 里能读出 .cjs/.mjs/.js 入口 → node <脚本> + args
- * 其它情况（找不到可执行文件、.cmd 里没有脚本入口、无扩展名的怪文件）一律抛中文 Error，
- * 让任务以 failed 收尾并写明原因——绝不把用户输入交给 cmd.exe 展开。
- * @returns {{cmd:string, args:string[], shell:false, note:string}}
- */
-export function resolveSpawn(cmdRaw, cliArgs) {
-  const name = String(cmdRaw || 'qodercn').trim();
-  let target = name.replace(/^["']|["']$/g, '');
-  const m = target.match(/^(?:node|node\.exe)\s+(.+)$/i);
-  if (m) target = m[1].trim().replace(/^["']|["']$/g, '');
+// 只提取Node调用后的脚本参数，不执行批处理，也不采信注释中的文件名。
+function shimScript(file, text) {
+  const dir = path.dirname(file);
+  const call = /(?:^|[&|])\s*@?(?:"%_prog%"|"?node(?:\.exe)?"?|"(?:%~dp0|%dp0%)[\\/]?node\.exe")\s+(?:"([^"\r\n]+)"|([^\s"&|<>]+))/gim;
+  for (const match of text.matchAll(call)) {
+    const raw = match[1] || match[2];
+    if (!scriptExt.test(raw)) continue;
+    const script = path.resolve(dir, raw.replace(/^(?:%~dp0|%dp0%)[\\/]*/i, ''));
+    if (isFile(script)) return script;
+  }
+  return null;
+}
 
-  const fail = () => new Error(`无法安全解析调研命令 ${name}，未找到可执行文件或脚本入口`);
+/** 只返回可直接启动的程序或Node脚本，所有参数原样传递。 */
+export function resolveSpawn(cmdRaw, cliArgs = []) {
+  const name = String(cmdRaw ?? '').trim();
+  const seen = new Set();
+  const nodeScript = (script) => ({
+    cmd: process.execPath, args: [script, ...cliArgs], shell: false, note: 'node-script',
+  });
 
-  if (/\.(mjs|cjs|js)$/i.test(target)) {
-    const script = path.resolve(target);
-    let ok = false;
-    try {
-      ok = existsSync(script);
-    } catch {
-      ok = false;
-    }
-    if (!ok) throw fail();
-    return { cmd: findNode(), args: [script, ...cliArgs], shell: false, note: 'node-script' };
+  function resolveCli() {
+    const home = process.env.USERPROFILE;
+    return resolve(process.env.QODERCN_CLI_BIN) || resolve('qoderclicn') ||
+      (home && resolve(path.join(home, '.qoder-cn', 'bin', 'qoderclicn', 'qoderclicn.exe')));
   }
 
-  const resolved = path.isAbsolute(target) ? target : findOnPath(target);
-
-  if (process.platform === 'win32') {
-    if (resolved && /\.(exe|com)$/i.test(resolved)) {
-      return { cmd: resolved, args: cliArgs, shell: false, note: 'exe' };
+  function resolve(raw) {
+    const target = String(raw ?? '').trim().replace(/^node(?:\.exe)?\s+/i, '').replace(/^["']|["']$/g, '');
+    const key = isWin ? target.toLowerCase() : target;
+    if (!target || seen.has(key)) return null;
+    seen.add(key); // 环境变量和转发脚本可能指回自身。
+    if (key === 'qodercn') {
+      const cli = resolveCli();
+      if (cli) return cli;
     }
-    if (resolved && /\.(cmd|bat)$/i.test(resolved)) {
-      const js = readShimTarget(resolved);
-      if (js) {
-        return { cmd: findNode(), args: [js, ...cliArgs], shell: false, note: `shim->node (${path.basename(resolved)})` };
+    const file = findCommand(target);
+    if (!file || /^(?:cmd|powershell|pwsh)(?:\.exe)?$/i.test(path.basename(file))) return null;
+    if (scriptExt.test(file)) return nodeScript(file);
+    if (/\.(cmd|bat)$/i.test(file)) {
+      let text;
+      try {
+        text = readFileSync(file, 'utf8');
+      } catch {
+        return null;
+      }
+      if (/qodercn-dispatcher\.ps1/i.test(text)) return resolveCli();
+      const script = shimScript(file, text);
+      return script && nodeScript(script);
+    }
+    if (isWin && !/\.exe$/i.test(file)) return null;
+    if (!isWin) {
+      try {
+        accessSync(file, constants.X_OK);
+      } catch {
+        return null;
       }
     }
-    throw fail();
+    return { cmd: file, args: cliArgs, shell: false, note: isWin ? 'exe' : 'posix' };
   }
 
-  if (!resolved) throw fail();
-  return { cmd: resolved, args: cliArgs, shell: false, note: 'posix' };
+  const spec = name ? resolve(name) : resolve('qoderclicn') || resolve('qodercn');
+  if (!spec) throw new Error(`无法安全解析调研命令${name || 'qoderclicn或qodercn'}，未找到可执行文件或脚本入口`);
+  return spec;
 }
 
 /* ------------------------------------------------------------------ */
@@ -378,7 +375,7 @@ async function buildSummary(runDir) {
 /** 单个调研子进程的时限（分钟），默认 180；超时会回收进程树并以 failed 收尾 */
 function jobTimeoutMinutes() {
   const raw = Number(process.env.VIZ_JOB_TIMEOUT_MIN);
-  if (Number.isFinite(raw) && raw > 0) return raw;
+  if (raw > 0 && raw * 60000 <= 2147483647) return raw;
   return 180;
 }
 
@@ -498,18 +495,23 @@ export function startWorker({ rootDir, getBaseUrl }) {
       if (e && e.code === 'ENOENT') return;
       throw e;
     }
-    let obj = null;
+    let entries;
     try {
-      obj = JSON.parse(txt);
+      entries = JSON.parse(txt)?.entries;
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries) ||
+          Object.values(entries).some(e => !e?.patch || typeof e.patch !== 'object' || Array.isArray(e.patch))) {
+        throw new Error('缺少有效的终态补丁');
+      }
     } catch {
-      console.error(`[worker] 待补写补丁文件已损坏，无法回放：${pendingFile}`);
-      obj = null;
+      // 损坏的补丁不能按空队列删除，保留原文供恢复。
+      const backup = `${pendingFile}.${Date.now()}.corrupt`;
+      await fsp.rename(pendingFile, backup);
+      console.error(`[worker]待补写文件已损坏，已保留至${backup}`);
+      return;
     }
-    const entries = obj && obj.entries && typeof obj.entries === 'object' ? obj.entries : {};
     let replayed = 0;
     for (const jobId of Object.keys(entries)) {
       const entry = entries[jobId];
-      if (!entry || !entry.patch || typeof entry.patch !== 'object') continue;
       await mutateState(root, (st) => {
         const j = st.jobs.find((x) => x && x.id === jobId);
         if (!j) return false;
@@ -613,6 +615,9 @@ export function startWorker({ rootDir, getBaseUrl }) {
   }
 
   async function runJob(job) {
+    if (typeof job.id !== 'string' || !/^[a-z0-9_-]+$/i.test(job.id)) {
+      throw new Error('任务ID不能用作工作目录名');
+    }
     const runDir = path.join(root, 'runs', job.id);
     const logFile = path.join(root, 'jobs', `${job.id}.log`);
     await fsp.mkdir(runDir, { recursive: true });
@@ -627,7 +632,8 @@ export function startWorker({ rootDir, getBaseUrl }) {
 
     let spec;
     try {
-      spec = resolveSpawn(process.env.VIZ_QODER_CMD || 'qodercn', [
+      if (stopped) throw new Error('服务正在停止，任务未启动');
+      spec = resolveSpawn(process.env.VIZ_QODER_CMD, [
         '-p',
         prompt,
         '--permission-mode',
@@ -957,10 +963,11 @@ export function startWorker({ rootDir, getBaseUrl }) {
       }
     }
     // 正常关闭：停止领取，并给待补写的终态一次有界补写机会（进程退出前尽量落盘）
+    let deadline;
     return Promise.race([
       flushPendingFinals(true).catch(() => false),
-      sleep(2000).then(() => false),
-    ]);
+      new Promise(resolve => { deadline = setTimeout(resolve, 2000, false); }),
+    ]).finally(() => clearTimeout(deadline));
   }
 
   return { stop, tick, getLastLog };
