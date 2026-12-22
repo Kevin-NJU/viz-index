@@ -797,13 +797,17 @@ export function startWorker({ rootDir, getBaseUrl, ingestDeps }) {
         // 绝不在回收还没完成时就把任务写进终态
         if (killPromise) killPromise.then((k) => finish(timeoutOutcome(k)));
       };
+      const childEnv = {
+        ...process.env,
+        QODERCLI_PRINT_BG_WAIT_CEILING_MS: process.env.QODERCLI_PRINT_BG_WAIT_CEILING_MS ?? '0',
+      };
       try {
         proc = spawn(spec.cmd, spec.args, {
           cwd: runDir,
           shell: false,
           windowsHide: true, // 绝不弹窗抢焦点
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: process.env,
+          env: childEnv,
         });
       } catch (e) {
         settle({ ok: false, reason: `无法启动调研命令：${e.message}`, code: null });
