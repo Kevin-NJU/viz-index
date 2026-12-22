@@ -1,5 +1,5 @@
 // server/worker.mjs
-// 任务队列执行器：每 5 秒扫一次队列，并发固定为 1，无头调起 Qoder CLI 跑 web-research-viz 技能，
+// 任务队列执行器：每5秒扫描一次，并行启动所有待执行任务，无头调用Qoder CLI运行web-research-viz技能，
 // 调研完成后调 ingest.mjs 自动入库。
 // 契约：export function startWorker({ rootDir, getBaseUrl })
 
@@ -443,18 +443,23 @@ export async function killProcessTree(proc) {
 
 /**
  * 启动队列执行器。
- * @param {{rootDir:string, getBaseUrl:()=>string|Promise<string>}} opts
- * @returns {{stop:()=>Promise<boolean>, tick:()=>Promise<void>, getLastLog:(id:string)=>string[]}}
+ * @param {{rootDir:string, getBaseUrl?:()=>string|Promise<string>, ingestDeps?:object}} opts
+ * @returns {{stop:()=>Promise<boolean>, tick:()=>Promise<void>, getLastLog:(id:string)=>string[], readonly childCount:number}}
  */
-export function startWorker({ rootDir, getBaseUrl }) {
+export function startWorker({ rootDir, getBaseUrl, ingestDeps }) {
   const root = path.resolve(rootDir);
-  let busy = false;
+  const children = new Map();
+  const killTimers = new Map();
+  const activeJobs = new Set();
   let ticking = false;
   let stopped = false;
-  let child = null;
   let timer = null;
   let kick = null;
-  let killTimer = null;
+  let notifyIdle;
+
+  function checkIdle() {
+    if (!ticking && !activeJobs.size) notifyIdle?.();
+  }
 
   /** 终态补丁写盘失败时的内存待补写表：jobId -> { patch, tries } */
   const pendingFinal = new Map();
@@ -466,7 +471,12 @@ export function startWorker({ rootDir, getBaseUrl }) {
   const pendingFile = path.join(root, 'jobs', 'pending.json');
 
   /** 把内存里的待补写补丁同步落盘（原子写）；清空后删除该文件 */
-  async function persistPendingFinals() {
+  function persistPendingFinals() {
+    // 串行读取最新快照并落盘，避免并发收尾覆盖待补写记录。
+    return withStateLock(writePendingFinals);
+  }
+
+  async function writePendingFinals() {
     try {
       if (!pendingFinal.size) {
         try {
@@ -614,7 +624,29 @@ export function startWorker({ rootDir, getBaseUrl }) {
     }
   }
 
-  async function runJob(job) {
+  async function runTracked(job) {
+    const resources = {};
+    activeJobs.add(job.id);
+    try {
+      await runJob(job, resources);
+    } catch (e) {
+      console.error('[worker]任务' + job.id + '执行异常', e);
+      await finishJob(job.id, {
+        status: 'failed',
+        error: '内部错误：' + e.message,
+        finishedAt: new Date().toISOString(),
+      });
+    } finally {
+      const { proc, killTimer } = resources;
+      clearTimeout(killTimer);
+      if (killTimers.get(job.id) === killTimer) killTimers.delete(job.id);
+      if (children.get(job.id) === proc) children.delete(job.id);
+      activeJobs.delete(job.id);
+      checkIdle();
+    }
+  }
+
+  async function runJob(job, resources) {
     if (typeof job.id !== 'string' || !/^[a-z0-9_-]+$/i.test(job.id)) {
       throw new Error('任务ID不能用作工作目录名');
     }
@@ -751,10 +783,7 @@ export function startWorker({ rootDir, getBaseUrl }) {
       const finish = (value) => {
         if (settled) return;
         settled = true;
-        if (killTimer) {
-          clearTimeout(killTimer);
-          killTimer = null;
-        }
+        clearTimeout(resources.killTimer);
         flushAll();
         resolve(value);
       };
@@ -780,7 +809,8 @@ export function startWorker({ rootDir, getBaseUrl }) {
         settle({ ok: false, reason: `无法启动调研命令：${e.message}`, code: null });
         return;
       }
-      child = proc;
+      resources.proc = proc;
+      children.set(job.id, proc);
       if (proc.stdout) proc.stdout.on('data', (d) => { safeWrite(d); outState.feed(d); });
       if (proc.stderr) proc.stderr.on('data', (d) => { safeWrite(d); errState.feed(d); });
       proc.on('error', (err) => {
@@ -789,8 +819,8 @@ export function startWorker({ rootDir, getBaseUrl }) {
       proc.on('close', (code, signal) => {
         settle({ ok: code === 0, code, signal, reason: null });
       });
-      // 子进程时限：超时回收整棵进程树，避免一条卡死的任务把队列堵死
-      killTimer = setTimeout(() => {
+      // 超时只回收本任务的进程树。
+      resources.killTimer = setTimeout(() => {
         if (settled) return;
         timedOut = true; // 同步置位，先于任何后续事件
         killPromise = killProcessTree(proc).catch((e) => ({
@@ -800,9 +830,9 @@ export function startWorker({ rootDir, getBaseUrl }) {
         // 回收命令结束（或自身超时）后才结算终态
         killPromise.then((k) => finish(timeoutOutcome(k)));
       }, timeoutMs);
+      killTimers.set(job.id, resources.killTimer);
     });
 
-    child = null;
     await new Promise((resolve) => {
       let settled = false;
       const done = () => {
@@ -862,6 +892,7 @@ export function startWorker({ rootDir, getBaseUrl }) {
         runDir,
         jobId: job.id,
         baseUrl,
+        deps: ingestDeps,
         resultPaths,
         logText: outLines.join('\n'),
         topic: job.topic,
@@ -895,48 +926,40 @@ export function startWorker({ rootDir, getBaseUrl }) {
   }
 
   async function tick() {
-    if (busy || ticking || stopped) return;
+    if (ticking || stopped) return;
     ticking = true;
     try {
       await ensureReady();
       if (!readyDone || stopped) return;
       // 有待补写的终态时先补写，补写成功前不领新任务
-      if (!(await flushPendingFinals())) return;
+      if (!(await flushPendingFinals()) || stopped) return;
 
       const st = await readState(root);
       if (!st.jobs.some((j) => j && j.status === 'queued')) return;
 
-      // 领取：直接拿已提交的任务对象，不再二次 readState（二次读取失败会让任务永远卡在 running）
       const claimed = await mutateState(root, (s) => {
-        const j = s.jobs.find((x) => x && x.status === 'queued');
-        if (!j) return null;
-        j.status = 'running';
-        j.startedAt = new Date().toISOString();
-        j.error = '';
-        return { ...j };
-      });
-      if (!claimed) return;
-
-      busy = true;
-      try {
-        await rebuildIndexSafe(root); // 领取也是一次状态变更
-        try {
-          await runJob(claimed);
-        } catch (e) {
-          console.error(`[worker] 任务 ${claimed.id} 执行异常：${e.message}`);
-          await finishJob(claimed.id, {
-            status: 'failed',
-            error: `内部错误：${e.message}`,
-            finishedAt: new Date().toISOString(),
-          });
+        if (stopped || pendingFinal.size) return [];
+        const jobs = s.jobs.filter(j => j?.status === 'queued' && !activeJobs.has(j.id));
+        const startedAt = new Date().toISOString();
+        for (const job of jobs) {
+          job.status = 'running';
+          job.startedAt = startedAt;
+          job.error = '';
         }
-      } finally {
-        busy = false;
+        return jobs;
+      });
+      if (!claimed.length) return;
+
+      // 本轮只等待领取和快照更新，后续扫描可继续启动新任务。
+      for (const job of claimed) {
+        void runTracked(job).catch(e => console.error('[worker]任务' + job.id + '收尾失败', e));
       }
+      await rebuildIndexSafe(root);
     } catch (e) {
       console.error(`[worker] 扫队列失败：${e && e.message ? e.message : e}`);
     } finally {
       ticking = false;
+      checkIdle();
     }
   }
 
@@ -947,15 +970,18 @@ export function startWorker({ rootDir, getBaseUrl }) {
     tick().catch(() => {});
   }, 300);
 
+  let stopping;
   function stop() {
+    if (stopping) return stopping;
     stopped = true;
     if (timer) clearInterval(timer);
     if (kick) clearTimeout(kick);
-    if (killTimer) clearTimeout(killTimer);
+    for (const timeout of killTimers.values()) clearTimeout(timeout);
+    killTimers.clear();
     timer = null;
     kick = null;
-    killTimer = null;
-    if (child) {
+    for (const child of children.values()) {
+      if (child.exitCode !== null || child.signalCode !== null || child.killed) continue;
       try {
         child.kill();
       } catch {
@@ -964,11 +990,16 @@ export function startWorker({ rootDir, getBaseUrl }) {
     }
     // 正常关闭：停止领取，并给待补写的终态一次有界补写机会（进程退出前尽量落盘）
     let deadline;
-    return Promise.race([
-      flushPendingFinals(true).catch(() => false),
+    const idle = new Promise(resolve => {
+      notifyIdle = resolve;
+      checkIdle();
+    });
+    stopping = Promise.race([
+      idle.then(() => flushPendingFinals(true)).catch(() => false),
       new Promise(resolve => { deadline = setTimeout(resolve, 2000, false); }),
     ]).finally(() => clearTimeout(deadline));
+    return stopping;
   }
 
-  return { stop, tick, getLastLog };
+  return { stop, tick, getLastLog, get childCount() { return children.size; } };
 }

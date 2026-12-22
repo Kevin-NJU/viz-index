@@ -64,6 +64,16 @@ test('拒绝不存在的程序、无入口的包装脚本和命令解释器', as
   }
 });
 
+async function waitFor(fn, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await fn();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  throw new Error('等待条件超时');
+}
+
 test('模拟CLI接收多行主题，进程失败后任务退出运行态', async t => {
   const root = await fixture(t);
   const cli = path.join(root, 'stub.mjs');
@@ -74,13 +84,72 @@ test('模拟CLI接收多行主题，进程失败后任务退出运行态', async
   const worker = startWorker({ rootDir: root });
   try {
     await worker.tick();
-    const [result] = (await readState(root)).jobs;
+    const result = await waitFor(async () => {
+      const [j] = (await readState(root)).jobs;
+      return j && j.status === 'failed' ? j : null;
+    });
     assert.equal(result.status, 'failed');
     assert.equal(result.exitCode, 7);
     const run = path.join(root, job.runDir);
     const args = JSON.parse(await readFile(path.join(run, 'args.json'), 'utf8'));
     assert.deepEqual(args.slice(0, 2), ['-p', buildPrompt(topic)]);
     assert.deepEqual(args.slice(-2), ['-w', run]);
+  } finally {
+    await worker.stop();
+  }
+});
+
+test('多个任务同时并行启动并各自完成收尾', async t => {
+  const root = await fixture(t);
+  const barrier = path.join(root, 'go.flag');
+  const cli = path.join(root, 'parallel-stub.mjs');
+  await writeFile(
+    cli,
+    `import {existsSync, writeFileSync} from 'node:fs';
+writeFileSync('started.flag', String(process.pid));
+const deadline = Date.now() + 8000;
+while (!existsSync(${JSON.stringify(barrier)}) && Date.now() < deadline) {
+  await new Promise(r => setTimeout(r, 25));
+}
+if (!existsSync(${JSON.stringify(barrier)})) { process.exitCode = 9; }
+else {
+  writeFileSync('page.html', '<title>Parallel</title>');
+  console.log('RESULT_HTML=page.html');
+}`,
+  );
+  env(t, 'VIZ_QODER_CMD', cli);
+  const jobs = [];
+  for (let i = 0; i < 3; i++) jobs.push(await enqueueJob(root, `并行主题-${i}`));
+  const worker = startWorker({
+    rootDir: root,
+    ingestDeps: {
+      async makeThumb({ outRel }) {
+        await writeFile(path.join(root, outRel), 'stub');
+        return { outRel, tone: 'light' };
+      },
+      writeIndex() {},
+    },
+  });
+  try {
+    await worker.tick();
+    await waitFor(async () => {
+      for (const j of jobs) {
+        try {
+          await readFile(path.join(root, j.runDir, 'started.flag'), 'utf8');
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    });
+    assert.equal(worker.childCount, 3);
+    await writeFile(barrier, 'ok');
+    const finalJobs = await waitFor(async () => {
+      const list = (await readState(root)).jobs;
+      return list.length === 3 && list.every(j => j.status === 'done') ? list : null;
+    });
+    assert.equal(finalJobs.length, 3);
+    assert.equal(worker.childCount, 0);
   } finally {
     await worker.stop();
   }

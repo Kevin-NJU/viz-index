@@ -16,7 +16,7 @@ const GROUPS = [
   { key: 'web', name: '全网调研可视化' },
   { key: 'local', name: '本机扫描' },
 ];
-const STATUS = { queued: '排队中', running: '进行中', done: '已完成', failed: '失败' };
+const STATUS = { queued: '待启动', running: '进行中', done: '已完成', failed: '失败' };
 const NEW_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Windows 下目标被占用时 rename 会持续 EPERM，这里做有界重试 */
@@ -631,7 +631,7 @@ const CLIENT_JS = String.raw`
 var PORT=__PORT__;
 var BASE=location.protocol.indexOf('http')===0?'':'http://127.0.0.1:'+PORT;
 var TITLES=__TITLES__;
-var ST={queued:'排队中',running:'进行中',done:'已完成',failed:'失败'};
+var ST={queued:'待启动',running:'进行中',done:'已完成',failed:'失败'};
 var POST_HEADERS={'x-viz-client':'1','content-type':'application/json'};
 function $(s,r){return (r||document).querySelector(s)}
 function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
@@ -826,7 +826,7 @@ $('#jobform').addEventListener('submit',function(e){
   api('/api/jobs',{method:'POST',headers:POST_HEADERS,body:JSON.stringify({topic:t})},GO_TIMEOUT_MS)
     .then(function(d){
       // 提交回调不许把页面切到在线；只有通过校验的 GET 轮询才能切在线
-      if(d&&d.ok===true&&d.job){ta.value='';note('#jobmsg','已加入队列')}
+      if(d&&d.ok===true&&d.job){ta.value='';note('#jobmsg','已提交')}
       else{note('#jobmsg',(d&&(d.error||d.message))||'提交失败',true)}
       poll();
     })
