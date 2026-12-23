@@ -318,7 +318,7 @@ export function buildPrompt(topic) {
 1) 按技能流程并行开多路子代理调研，笔记落在当前工作目录的 research/ 下。
 2) 最终产物是单个静态 HTML 文件（内联 CSS 与 SVG，不依赖 JS 才能显示），直接写在当前工作目录根下，文件名用中文标题，不要放进 build/、output/、verify/ 等子目录。
 3) 全部完成后，在输出的最后一行单独写：RESULT_HTML=<产物的相对路径>（有多页就写多行 RESULT_HTML=）。
-4) 不要修改本工作目录以外的任何文件，不要对外发布。`;
+4) 不要修改本工作目录以外的任何文件，不要对外发布；退出前务必关闭自启动的 serve.mjs 等后台预览服务，不要遗留常驻进程。`;
 }
 
 async function findCompleteRootHtml(runDir) {
@@ -832,7 +832,7 @@ export function startWorker({ rootDir, getBaseUrl, ingestDeps }) {
       };
       const childEnv = {
         ...process.env,
-        QODERCLI_PRINT_BG_WAIT_CEILING_MS: process.env.QODERCLI_PRINT_BG_WAIT_CEILING_MS ?? '0',
+        QODERCLI_PRINT_BG_WAIT_CEILING_MS: process.env.QODERCLI_PRINT_BG_WAIT_CEILING_MS ?? '2400000',
       };
       try {
         proc = spawn(spec.cmd, spec.args, {
