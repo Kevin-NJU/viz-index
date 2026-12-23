@@ -79,6 +79,68 @@
       "exitCode": 1,
       "logFile": "jobs/20261221-221530-ai.log",
       "runDir": "runs/20261221-221530-ai"
+    },
+    {
+      "id": "20261221-233650-pdk-in-ic-manufacturing",
+      "topic": "PDK in IC Manufacturing，本次任务是专业名词的学习与探索，重点需要流程图和具象化概念解释，以及具体应用落地实例表征，对比，后续预测等等等等，需要通过大量数据检索，专业工程师发帖，权威技术公司或其他信息来源",
+      "status": "done",
+      "createdAt": "2026-12-22T07:36:50.905Z",
+      "startedAt": "2026-12-22T07:36:54.198Z",
+      "finishedAt": "2026-12-22T08:24:41.252Z",
+      "itemIds": [
+        "13-pdk"
+      ],
+      "summary": "14路调研、194条记录",
+      "error": "",
+      "exitCode": 0,
+      "logFile": "jobs/20261221-233650-pdk-in-ic-manufacturing.log",
+      "runDir": "runs/20261221-233650-pdk-in-ic-manufacturing"
+    },
+    {
+      "id": "20261222-180053-ai-ai",
+      "topic": "最近一个月左右，全球AI巨头不断更新新模型，而且政策变化巨大巨快，网友们分别怎么看，各家AI代表人有过怎样的发言，预示着未来各家的主攻方向怎么变",
+      "status": "done",
+      "createdAt": "2026-12-23T02:00:53.492Z",
+      "startedAt": "2026-12-23T02:00:55.923Z",
+      "finishedAt": "2026-12-23T02:58:29.822Z",
+      "itemIds": [
+        "14-ai"
+      ],
+      "summary": "11路调研、201条记录",
+      "error": "",
+      "exitCode": 0,
+      "logFile": "jobs/20261222-180053-ai-ai.log",
+      "runDir": "runs/20261222-180053-ai-ai"
+    },
+    {
+      "id": "20261222-182605-gpt-ada-ic-design-openai-ada",
+      "topic": "GPT ada是个什么程度的模型？做IC design的都对他什么态度？有没有企业高管发话？包括其他领域等等的态度？OpenAI官方对它的定位如何？以及是否有人通过这次ada的发布对以后的模型走向产生预测和思考？",
+      "status": "done",
+      "createdAt": "2026-12-23T02:26:05.255Z",
+      "startedAt": "2026-12-23T02:26:08.238Z",
+      "finishedAt": "2026-12-23T03:32:00.320Z",
+      "itemIds": [
+        "15-gpt-ada"
+      ],
+      "summary": "11路调研（退出码3221226505，已自动补录成品HTML）",
+      "error": "",
+      "exitCode": 3221226505,
+      "logFile": "jobs/20261222-182605-gpt-ada-ic-design-openai-ada.log",
+      "runDir": "runs/20261222-182605-gpt-ada-ic-design-openai-ada"
+    },
+    {
+      "id": "20261222-183659-topic",
+      "topic": "现在的物理学进行到哪里了？根据近十年、五年、三年等等的论文或教授演讲或其他形式的数据调研，通俗易懂的讲讲",
+      "status": "failed",
+      "createdAt": "2026-12-23T02:36:59.697Z",
+      "startedAt": "2026-12-23T02:37:04.243Z",
+      "finishedAt": "2026-12-23T03:08:40.539Z",
+      "itemIds": [],
+      "summary": "",
+      "error": "调研进程异常退出（退出码 3221226505）\n最后 1 行日志：\nSkill **web-research-viz** activated.",
+      "exitCode": 3221226505,
+      "logFile": "jobs/20261222-183659-topic.log",
+      "runDir": "runs/20261222-183659-topic"
     }
   ]
 }

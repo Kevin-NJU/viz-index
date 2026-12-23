@@ -213,6 +213,41 @@ test('端口优先级及范围校验', t => {
   }
 });
 
+test('异常退出但目录根已有完整HTML时自动补录入库', async t => {
+  const root = await fixture(t);
+  const cli = path.join(root, 'crash-after-html.mjs');
+  await writeFile(
+    cli,
+    `import {writeFileSync} from 'node:fs';
+const body = '<!doctype html><html><head><title>Recovered</title></head><body>' + 'x'.repeat(18000) + '</body></html>';
+writeFileSync('成品报告.html', body);
+process.exitCode = 3221226505;`,
+  );
+  env(t, 'VIZ_QODER_CMD', cli);
+  await enqueueJob(root, '崩溃前已写出成品');
+  const worker = startWorker({
+    rootDir: root,
+    ingestDeps: {
+      async makeThumb({ outRel }) {
+        await writeFile(path.join(root, outRel), 'stub');
+        return { outRel, tone: 'light' };
+      },
+      writeIndex() {},
+    },
+  });
+  try {
+    await worker.tick();
+    const result = await waitFor(async () => {
+      const [j] = (await readState(root)).jobs;
+      return j && j.status === 'done' ? j : null;
+    });
+    assert.equal(result.itemIds.length, 1);
+    assert.match(result.summary, /已自动补录成品HTML/);
+  } finally {
+    await worker.stop();
+  }
+});
+
 test('下载包排除仓库元数据、临时文件和审阅记录', async t => {
   const root = await fixture(t);
   const hidden = ['.git/HEAD', 'docs/reviews/review-old.md', 'jobs/state.json', '.index.html.1.tmp'];

@@ -321,6 +321,39 @@ export function buildPrompt(topic) {
 4) 不要修改本工作目录以外的任何文件，不要对外发布。`;
 }
 
+async function findCompleteRootHtml(runDir) {
+  let entries;
+  try {
+    entries = await fsp.readdir(runDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    const name = e.name;
+    if (name.startsWith('.') || !/\.html?$/i.test(name)) continue;
+    if (/(?:^|\.)(?:check|smoke|nojs|tmp)\./i.test(name)) continue;
+    const full = path.join(runDir, name);
+    try {
+      const st = await fsp.stat(full);
+      if (st.size < 16 * 1024) continue;
+      const tailLen = Math.min(st.size, 4096);
+      const fh = await fsp.open(full, 'r');
+      try {
+        const buf = Buffer.alloc(tailLen);
+        await fh.read(buf, 0, tailLen, st.size - tailLen);
+        if (/<\/html\s*>/i.test(buf.toString('utf8'))) found.push(name);
+      } finally {
+        await fh.close();
+      }
+    } catch {
+      /* ignore unreadable candidate */
+    }
+  }
+  return found.sort();
+}
+
 /* ------------------------------------------------------------------ */
 /* summary                                                             */
 /* ------------------------------------------------------------------ */
@@ -868,12 +901,54 @@ export function startWorker({ rootDir, getBaseUrl, ingestDeps }) {
       await finishJob(job.id, p);
     };
 
+    let baseUrl = '';
+    try {
+      baseUrl = typeof getBaseUrl === 'function' ? await getBaseUrl() : '';
+    } catch {
+      baseUrl = '';
+    }
+
     if (!outcome.ok) {
       let reason = outcome.reason
         ? outcome.reason
         : `调研进程异常退出（退出码 ${outcome.code}${outcome.signal ? `，信号 ${outcome.signal}` : ''}）`;
       // 进程树回收失败必须如实写进 error，不能还报成功
       if (outcome.killError) reason = `${reason}（进程树回收失败：${outcome.killError}）`;
+
+      // 异常退出或云端断流时，若工作目录根下已有完整成品HTML，自动尝试补录入库
+      if (!stopped && !outcome.killError) {
+        const fallbackPaths = resultPaths.length ? resultPaths : await findCompleteRootHtml(runDir);
+        if (fallbackPaths.length) {
+          try {
+            const recovered = await ingestRun({
+              rootDir: root,
+              runDir,
+              jobId: job.id,
+              baseUrl,
+              deps: ingestDeps,
+              resultPaths: fallbackPaths,
+              logText: outLines.join('\n'),
+              topic: job.topic,
+            });
+            if (Array.isArray(recovered) && recovered.length) {
+              const baseSummary = await buildSummary(runDir);
+              const note = `退出码${outcome.code === undefined || outcome.code === null ? '未知' : outcome.code}，已自动补录成品HTML`;
+              await finish({
+                status: 'done',
+                itemIds: recovered.map((it) => it.id),
+                summary: baseSummary ? `${baseSummary}（${note}）` : note,
+                error: '',
+                exitCode: outcome.code === undefined ? null : outcome.code,
+                finishedAt: new Date().toISOString(),
+              });
+              return;
+            }
+          } catch (e) {
+            console.warn(`[worker] 任务 ${job.id} 异常退出后自动补录失败：${e && e.message ? e.message : e}`);
+          }
+        }
+      }
+
       await finish({
         status: 'failed',
         error: `${reason}${tailText}`,
@@ -881,13 +956,6 @@ export function startWorker({ rootDir, getBaseUrl, ingestDeps }) {
         finishedAt: new Date().toISOString(),
       });
       return;
-    }
-
-    let baseUrl = '';
-    try {
-      baseUrl = typeof getBaseUrl === 'function' ? await getBaseUrl() : '';
-    } catch {
-      baseUrl = '';
     }
 
     try {
